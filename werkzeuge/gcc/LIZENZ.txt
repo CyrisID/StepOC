@@ -1,0 +1,26 @@
+Mitgelieferter Compiler für den Code-Test
+==========================================
+
+cc1.exe ist der C-Compiler aus GCC 16.2.0 für Windows (x86_64-w64-mingw32), ohne
+Treiber, Assembler und Linker. Der Code-Test ruft ihn direkt auf und übersetzt damit
+werkzeuge\codetest\kompilat.c in Assembler. Er wird nur genutzt, wenn kein Visual
+Studio mit C++-Compiler installiert ist.
+
+Herkunft
+  Paket gcc_impl_win-64 16.2.0, Build h94e87e1_7, von conda-forge
+  https://conda.anaconda.org/conda-forge/win-64/gcc_impl_win-64-16.2.0-h94e87e1_7.conda
+  SHA-256 des Pakets: 795d89968b7e67745360ff57ebc84dcae51dac2cbd4b4861be2523dbab97b71c
+  Die Datei ist unverändert aus Library\libexec\gcc\x86_64-w64-mingw32\16.2.0\ übernommen.
+
+Lizenz
+  GCC steht unter der GNU General Public License, Version 3 (GPL-3.txt), mit der
+  GCC Runtime Library Exception 3.1 (RUNTIME.LIBRARY.EXCEPTION.txt).
+  Fest eingebunden sind außerdem GMP, MPFR und MPC (GNU Lesser General Public License,
+  Version 3, LGPL-3.txt), ISL (MIT-Lizenz), zlib (zlib-Lizenz) sowie Teile der
+  mingw-w64-Laufzeit und winpthreads (MIT- bzw. ZPL-Lizenz).
+
+Quelltext
+  GCC 16.2.0: https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.gz
+  (SHA-256 071d00a097579e5ef7ce97fc4a9e58e73fd3503c0a013c765c970370a5a53b9b)
+  Bau-Rezept und Patches von conda-forge: https://github.com/conda-forge/ctng-compilers-feedstock
+  zlib 1.3.1: https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz

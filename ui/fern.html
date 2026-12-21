@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Fernanzeige</title>
+<style>
+@font-face { font-family: 'Archivo'; src: url('/fonts/archivo.woff2') format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('/fonts/jetbrains-mono.woff2') format('woff2'); font-weight: 100 800; font-display: swap; }
+
+/* Fernanzeige: nur zum Ansehen, für den Fernseher im Wohnzimmer und das Handy. Farben und Schriften wie die Oberfläche. */
+:root {
+  color-scheme: dark;
+  --grund: #07080d;
+  --flaeche: rgba(16,18,28,.8);
+  --kante: rgba(255,255,255,.085);
+  --linie: rgba(255,255,255,.08);
+  --text: #e9edf4; --stark: #ffffff; --gedaempft: #a7b1c0; --blass: #8c97a8;
+  --ok: #19f5fd; --ok-text: #7ef6ff;
+  --warn: #fbb841; --warn-text: #ffd27a;
+  --fehler: #fb2f79; --fehler-text: #ff8db5;
+  --schritt: #a35bff;
+  --ui: 'Archivo', system-ui, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', Consolas, monospace;
+  --abstand: clamp(12px, 1.7vw, 40px);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 400 clamp(14px, .82vw + .55vh, 30px)/1.4 var(--ui);
+  color: var(--text);
+  background-color: var(--grund);
+  background-image:
+    radial-gradient(120vw 70vh at 50% -18%, rgba(70,120,170,.32), transparent 62%),
+    radial-gradient(90vw 60vh at 50% 118%, rgba(141,18,245,.15), transparent 60%);
+  background-attachment: fixed;
+  overflow-x: hidden;
+}
+.seite { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; gap: var(--abstand); padding: var(--abstand); transition: opacity .6s ease; }
+body.ohne-verbindung .seite { opacity: .4; }
+h2 { margin: 0 0 .5em; font-size: .82em; font-weight: 600; color: var(--blass); }
+
+/* Kopf: Marke, was läuft, Zustand */
+.kopf { display: flex; flex-wrap: wrap; align-items: center; gap: .6em 1.6em; }
+.marke { display: flex; align-items: flex-end; gap: .55em; }
+.logo { display: flex; align-items: flex-end; gap: .16em; height: 1.5em; transform: skewX(-14deg); }
+.logo i { width: .36em; border-radius: .1em; }
+.logo i:nth-child(1) { height: 38%; background: linear-gradient(15deg, #01b0fd, #19f5fd); }
+.logo i:nth-child(2) { height: 69%; background: linear-gradient(15deg, #4012f7, #8d12f5); }
+.logo i:nth-child(3) { height: 100%; background: linear-gradient(15deg, #8d12f5, #fb2f79 60%, #fbb841); }
+.marke b { font-size: 1.55em; font-weight: 800; font-stretch: 112%; line-height: 1; color: var(--stark); }
+.marke .version { font: .72em var(--mono); color: var(--blass); }
+.was { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .7em; min-width: 0; }
+.was b { font-size: 1.25em; font-weight: 700; color: var(--stark); }
+.was span { color: var(--gedaempft); }
+.zustand { display: flex; align-items: center; gap: .55em; padding: .4em .9em; border-radius: 999px; border: 1px solid var(--kante); background: var(--flaeche); white-space: nowrap; }
+.zustand .punkt { width: .62em; height: .62em; border-radius: 50%; background: var(--blass); }
+.zustand.ok .punkt { background: var(--ok); }
+.zustand.warn .punkt { background: var(--warn); }
+.zustand.fehler .punkt { background: var(--fehler); }
+.zustand.laeuft .punkt { animation: atmen 1.6s ease-in-out infinite; }
+.zustand .dauer { font-family: var(--mono); font-size: .85em; color: var(--gedaempft); }
+@keyframes atmen { 0%, 100% { box-shadow: 0 0 0 0 rgba(25,245,253,.55); } 50% { box-shadow: 0 0 0 .45em rgba(25,245,253,0); } }
+
+/* Mitte: Fortschrittsring und die Balken je Kern */
+.mitte { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: var(--abstand); align-items: center; min-height: 0; }
+.fortschritt { display: flex; flex-direction: column; align-items: center; gap: .8em; }
+.ring { position: relative; width: min(33vw, 52vh); aspect-ratio: 1 / 1; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.spur { fill: none; stroke: rgba(255,255,255,.07); stroke-width: 9; }
+.bogen { fill: none; stroke: url(#ringVerlauf); stroke-width: 9; stroke-linecap: round; stroke-dasharray: 540.35; stroke-dashoffset: 540.35; transition: stroke-dashoffset 1.2s cubic-bezier(.2,.7,.2,1); }
+.spitze { transform-origin: 100px 100px; transition: transform 1.2s cubic-bezier(.2,.7,.2,1); }
+.spitze circle { fill: #ffffff; }
+.spitze .hof { fill: rgba(25,245,253,.35); animation: hof 1.8s ease-in-out infinite; transform-origin: 186px 100px; }
+@keyframes hof { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(2.2); opacity: 0; } }
+.ring.leer .spitze { opacity: 0; }
+.ring.unbestimmt .bogen { stroke-dashoffset: 405; transform-origin: 100px 100px; animation: drehen 2.6s linear infinite; transition: none; }
+.ring.unbestimmt .spitze { opacity: 0; }
+@keyframes drehen { to { transform: rotate(360deg); } }
+.ring-mitte { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.zahl { display: flex; align-items: baseline; }
+.zahl b { font-size: min(9.5vw, 15vh); font-weight: 200; font-stretch: 125%; line-height: 1; letter-spacing: -.02em; color: var(--stark); font-variant-numeric: tabular-nums; }
+.zahl span { font-size: min(2.6vw, 4.2vh); font-weight: 600; color: var(--gedaempft); margin-left: .12em; }
+.ring-mitte small { margin-top: .5em; font-size: 1em; color: var(--gedaempft); max-width: 70%; }
+.unter-ring { margin: 0; color: var(--blass); text-align: center; }
+
+.einheiten { min-width: 0; }
+.balkenfeld { --breite: clamp(12px, calc(55vw / var(--faktor, 16)), 68px); display: flex; align-items: flex-end; justify-content: center; flex-wrap: wrap; gap: 1em calc(var(--breite) * 1.1); padding-top: 1.8em; }
+.gruppe { display: flex; flex-direction: column; gap: .5em; }
+.gruppe-balken { display: flex; align-items: stretch; gap: calc(var(--breite) * .42); height: clamp(150px, 42vh, 640px); }
+.gruppe-name { padding-top: .45em; border-top: 1px solid var(--linie); text-align: center; font-size: .82em; color: var(--gedaempft); }
+.saeule { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); justify-items: center; width: var(--breite); }
+.saeule .spur-feld { position: relative; width: 100%; height: 100%; }
+.balken {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4%;
+  border-radius: .25em .25em .1em .1em; transform: skewX(-14deg); transform-origin: 50% 100%;
+  background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.09);
+  transition: height 1.1s cubic-bezier(.2,.7,.2,1), background-color .4s ease;
+}
+.balken .glanz { position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; overflow: hidden; }
+.balken .wert { position: absolute; left: 50%; bottom: 100%; margin-bottom: .35em; transform: translateX(-50%) skewX(14deg); font: 500 .78em var(--mono); color: var(--gedaempft); white-space: nowrap; }
+.saeule .name { margin-top: .45em; font-size: .78em; color: var(--blass); }
+.saeule .teile { display: flex; gap: min(.2em, calc(var(--breite) / 16)); margin-top: .3em; min-height: .42em; }
+.teile i { width: min(.42em, calc(var(--breite) / 5.5)); height: min(.42em, calc(var(--breite) / 5.5)); border-radius: 50%; background: rgba(255,255,255,.18); }
+.teile i.ok { background: var(--ok); }
+.teile i.fehler { background: var(--fehler); }
+.z-fertig .balken { background: linear-gradient(180deg, #7ef6ff, #19f5fd 28%, #01b0fd); box-shadow: 0 0 1.1em -.3em rgba(25,245,253,.6); }
+.z-fertig .wert { color: var(--ok-text); }
+.z-laeuft .balken { background: linear-gradient(180deg, #fb2f79, #8d12f5 45%, #01b0fd); animation: pulsieren 1.6s ease-in-out infinite; }
+.z-laeuft .glanz::after { content: ''; position: absolute; left: 0; right: 0; bottom: -45%; height: 45%; background: linear-gradient(0deg, transparent, rgba(255,255,255,.5), transparent); animation: steigen 1.7s linear infinite; }
+.z-laeuft .wert { color: var(--stark); font-weight: 700; }
+.z-laeuft .name { color: var(--stark); font-weight: 700; }
+.z-unter .balken, .z-fehler .balken { background: linear-gradient(180deg, #ff8db5, #fb2f79); box-shadow: 0 0 1em -.3em rgba(251,47,121,.6); }
+.z-unter .wert, .z-fehler .wert { color: var(--fehler-text); }
+.z-aus { opacity: .4; }
+@keyframes pulsieren { 0%, 100% { box-shadow: 0 0 .6em -.1em rgba(163,91,255,.55); } 50% { box-shadow: 0 0 2em .1em rgba(25,245,253,.7); } }
+@keyframes steigen { to { transform: translateY(-330%); } }
+
+/* Unten: was gerade geprüft wird, Messwerte, letzte Meldungen */
+.unten { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr) minmax(0, 4fr); gap: var(--abstand); }
+.karte { padding: .9em 1.1em; border-radius: 1em; border: 1px solid var(--kante); background: var(--flaeche); min-width: 0; }
+.jetzt-was { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .1em .6em; }
+.jetzt-was b { font-size: 1.35em; font-weight: 700; color: var(--stark); }
+.jetzt-was span { font: 600 1.2em var(--mono); color: var(--ok-text); }
+.jetzt-wie { margin: .2em 0 .7em; color: var(--gedaempft); }
+.testbalken { height: .5em; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.testbalken i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #01b0fd, #8d12f5 70%, #fb2f79); transition: width 1s linear; }
+.messwerte { display: flex; flex-wrap: wrap; justify-content: space-between; align-content: flex-start; gap: .3em 1.2em; }
+.messwerte h2 { flex: 0 0 100%; }
+.messwerte b { display: block; font: 500 1.5em/1.15 var(--mono); color: var(--stark); white-space: nowrap; }
+.messwerte b em { font-style: normal; font-size: .58em; font-weight: 400; color: var(--gedaempft); margin-left: .25em; }
+.messwerte b.heiss { color: var(--warn-text); }
+.messwerte small { color: var(--blass); font-size: .78em; }
+.meldungen ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .3em; }
+.meldungen li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: .55em; align-items: baseline; }
+.meldungen time { font: .8em var(--mono); color: var(--blass); }
+.meldungen li i { width: .5em; height: .5em; border-radius: 50%; background: var(--blass); align-self: center; }
+.meldungen li.ok i { background: var(--ok); }
+.meldungen li.warnung i { background: var(--warn); }
+.meldungen li.fehler i { background: var(--fehler); }
+.meldungen li.schritt i { background: var(--schritt); }
+.meldungen li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Verbindung verloren: etwa wenn der Rechner abgestürzt ist */
+.getrennt { position: fixed; left: 50%; top: var(--abstand); transform: translateX(-50%); z-index: 5; display: flex; flex-direction: column; align-items: center; gap: .2em; max-width: calc(100vw - 2 * var(--abstand)); padding: .8em 1.4em; border-radius: 1em; border: 1px solid rgba(251,47,121,.5); background: rgba(40,10,24,.92); text-align: center; animation: warnen 1.8s ease-in-out infinite; }
+.getrennt b { font-size: 1.2em; color: var(--fehler-text); }
+.getrennt span { color: var(--text); }
+@keyframes warnen { 0%, 100% { box-shadow: 0 0 0 0 rgba(251,47,121,.45); } 50% { box-shadow: 0 0 2em .2em rgba(251,47,121,.25); } }
+[hidden] { display: none !important; }
+
+@media (max-width: 899px), (orientation: portrait) {
+  .mitte, .unten { grid-template-columns: minmax(0, 1fr); }
+  .ring { width: min(74vw, 44vh); }
+  .zahl b { font-size: min(19vw, 12vh); }
+  .zahl span { font-size: min(5vw, 3.4vh); }
+  .balkenfeld { --breite: clamp(10px, calc(88vw / var(--faktor, 16)), 44px); }
+  .gruppe-balken { height: clamp(140px, 30vh, 320px); }
+}
+@media (min-width: 900px) and (orientation: landscape) and (max-height: 640px) {
+  .ring { width: min(33vw, 46vh); }
+  .gruppe-balken { height: clamp(120px, 36vh, 640px); }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="seite">
+  <header class="kopf">
+    <div class="marke"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><b id="name">ZenStep</b><span class="version" id="version"></span></div>
+    <div class="was"><b id="modus">Verbinde …</b><span id="phase"></span></div>
+    <div class="zustand" id="zustand" aria-live="polite"><i class="punkt"></i><span id="zustandText">–</span><span class="dauer" id="dauer"></span></div>
+  </header>
+
+  <main class="mitte">
+    <section class="fortschritt" aria-label="Fortschritt">
+      <div class="ring leer" id="ring">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <defs>
+            <linearGradient id="ringVerlauf" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#01b0fd"></stop>
+              <stop offset=".6" stop-color="#8d12f5"></stop>
+              <stop offset="1" stop-color="#fb2f79"></stop>
+            </linearGradient>
+          </defs>
+          <circle class="spur" cx="100" cy="100" r="86"></circle>
+          <circle class="bogen" id="bogen" cx="100" cy="100" r="86"></circle>
+          <g class="spitze" id="spitze"><circle class="hof" cx="186" cy="100" r="6"></circle><circle cx="186" cy="100" r="5"></circle></g>
+        </svg>
+        <div class="ring-mitte"><div class="zahl"><b id="prozent">0</b><span id="prozentZeichen">%</span></div><small id="ringText"></small></div>
+      </div>
+      <p class="unter-ring" id="unterRing"></p>
+    </section>
+    <section class="einheiten" aria-label="Werte je Kern">
+      <div class="balkenfeld" id="balkenfeld"></div>
+    </section>
+  </main>
+
+  <footer class="unten">
+    <section class="karte" aria-labelledby="jetztTitel">
+      <h2 id="jetztTitel">Jetzt</h2>
+      <p class="jetzt-was"><b id="jetztEinheit">–</b><span id="jetztWert"></span></p>
+      <p class="jetzt-wie" id="jetztWie"></p>
+      <div class="testbalken" id="testFeld" hidden><i id="testBalken"></i></div>
+    </section>
+    <section class="karte messwerte" aria-labelledby="messTitel">
+      <h2 id="messTitel">Messwerte</h2>
+      <div><b id="temp">–</b><small>CPU-Temperatur</small></div>
+      <div><b id="leistung">–</b><small>Leistung</small></div>
+      <div><b id="takt">–</b><small>Takt im Test</small></div>
+    </section>
+    <section class="karte meldungen" aria-labelledby="meldTitel">
+      <h2 id="meldTitel">Letzte Meldungen</h2>
+      <ol id="meldungen"></ol>
+    </section>
+  </footer>
+</div>
+<div class="getrennt" id="getrennt" role="alert" hidden><b>Keine Verbindung zum Rechner</b><span id="getrenntText"></span></div>
+
+<script>
+'use strict';
+// Fernanzeige: fragt alle 2 Sekunden den schmalen Status ab und zeichnet ihn. Steuern lässt sich von hier nichts.
+const $ = (s) => document.querySelector(s);
+const Z = { d: null, zuletzt: 0, fehlschlaege: 0, struktur: '', prozent: 0, ziel: 0, tween: 0 };
+const MODUS = { ausloten: 'Ausloten', absichern: 'Absichern', pruefen: 'Prüfen' };
+const STATUS = { laeuft: ['läuft', 'ok laeuft'], pausiert: ['pausiert', 'warn'], fertig: ['fertig', 'ok'], abgebrochen: ['abgebrochen', 'fehler'] };
+const UMFANG = 540.35;
+
+const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const zahl = (z, n) => Number(z).toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
+function dauer(sek) {
+  sek = Math.max(0, Math.floor(sek));
+  const h = Math.floor(sek / 3600), m = Math.floor((sek % 3600) / 60), s = sek % 60;
+  if (h) return h + ':' + String(m).padStart(2, '0') + ' h';
+  if (m) return m + ':' + String(s).padStart(2, '0') + ' min';
+  return s + ' s';
+}
+function setze(sel, text) { const el = $(sel); if (el && el.textContent !== text) el.textContent = text; }
+
+function phaseText(l) {
+  if (l.status === 'fertig') return 'abgeschlossen';
+  if (l.phase === 'volllast') return 'Volllastprüfung' + (l.durchgang > 1 ? ', Durchgang ' + l.durchgang : '');
+  const block = l.blockName ? ' der ' + l.blockName : '';
+  if (l.modus === 'ausloten') {
+    if (l.phase === 'suche') return 'Suche' + block;
+    return 'Endprüfung' + block + (l.zyklen > 0 ? ', Zyklus ' + l.zyklus + ' von ' + l.zyklen : '');
+  }
+  if (l.modus === 'absichern') return 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ', ' + l.fehlerfreieZyklen + ' von ' + l.zyklen + ' fehlerfrei' : '');
+  return 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ' von ' + l.zyklen : ', ohne Ende');
+}
+
+function ringText(l) {
+  if (!l) return 'Kein Lauf aktiv';
+  if (l.status === 'fertig') return 'abgeschlossen';
+  if (l.phase === 'volllast') return 'alle Kerne gleichzeitig';
+  if (l.modus === 'ausloten' && l.phase === 'suche') return l.fertig + ' von ' + l.aktiv + ' fertig';
+  if (l.modus === 'ausloten') return 'Endprüfung';
+  if (l.modus === 'absichern') return l.fehlerfreieZyklen + ' von ' + Math.max(1, l.zyklen) + ' Zyklen fehlerfrei';
+  return l.zyklen > 0 ? 'Zyklus ' + l.zyklus + ' von ' + l.zyklen : 'ohne Ende';
+}
+
+// Prozentzahl weich mitzählen lassen
+function zaehle(ziel) {
+  Z.ziel = ziel;
+  if (Z.tween) return;
+  const schritt = () => {
+    const rest = Z.ziel - Z.prozent;
+    if (Math.abs(rest) < 0.5) { Z.prozent = Z.ziel; Z.tween = 0; setze('#prozent', String(Math.round(Z.prozent))); return; }
+    Z.prozent += rest * 0.12;
+    setze('#prozent', String(Math.round(Z.prozent)));
+    Z.tween = requestAnimationFrame(schritt);
+  };
+  Z.tween = requestAnimationFrame(schritt);
+}
+
+function zeichneRing(l) {
+  const ring = $('#ring');
+  const p = l ? l.fortschritt : null;
+  const unbestimmt = !!l && (p === null || p === undefined);
+  ring.classList.toggle('unbestimmt', unbestimmt);
+  ring.classList.toggle('leer', !l || (!unbestimmt && p <= 0));
+  if (unbestimmt) {
+    zaehle(l.zyklus || 0);
+    setze('#prozentZeichen', '');
+  } else {
+    const wert = l ? Math.max(0, Math.min(100, p)) : 0;
+    $('#bogen').style.strokeDashoffset = (UMFANG * (1 - wert / 100)).toFixed(1);
+    $('#spitze').style.transform = 'rotate(' + (wert * 3.6).toFixed(1) + 'deg)';
+    zaehle(wert);
+    setze('#prozentZeichen', '%');
+  }
+  setze('#ringText', ringText(l));
+  const teile = [];
+  if (l) {
+    teile.push(l.tests + (l.tests === 1 ? ' Test' : ' Tests'));
+    if (l.fortsetzenIn != null) teile.push('setzt in ' + l.fortsetzenIn + ' s fort');
+    else if (l.status !== 'laeuft' && l.meldung) teile.push(l.meldung);
+  }
+  setze('#unterRing', teile.join(', '));
+}
+
+function baueBalken(einheiten) {
+  const gruppen = [];
+  einheiten.forEach((e, i) => {
+    let g = gruppen[gruppen.length - 1];
+    if (!g || g.name !== e.gruppe) { g = { name: e.gruppe, liste: [] }; gruppen.push(g); }
+    g.liste.push(i);
+  });
+  const feld = $('#balkenfeld');
+  // Breite je Säule: n Säulen, dazwischen 0,42 Breiten, zwischen Gruppen 1,1 Breiten
+  feld.style.setProperty('--faktor', (1.42 * einheiten.length + 0.68 * gruppen.length - 1.1 + 0.6).toFixed(2));
+  feld.innerHTML = gruppen.map((g) => '<div class="gruppe"><div class="gruppe-balken">' + g.liste.map((i) =>
+    '<div class="saeule" id="s' + i + '"><div class="spur-feld"><div class="balken"><div class="glanz"></div><span class="wert"></span></div></div>' +
+    '<span class="name">' + esc(einheiten[i].name) + '</span><span class="teile"></span></div>').join('') +
+    '</div><div class="gruppe-name">' + esc(g.name) + '</div></div>').join('');
+}
+
+function zeichneBalken(einheiten) {
+  einheiten = einheiten || [];
+  const signatur = einheiten.map((e) => e.gruppe + '/' + e.name).join('|');
+  if (signatur !== Z.struktur) { baueBalken(einheiten); Z.struktur = signatur; }
+  einheiten.forEach((e, i) => {
+    const s = document.getElementById('s' + i);
+    if (!s) return;
+    const klasse = 'saeule z-' + e.zustand;
+    if (s.className !== klasse) s.className = klasse;
+    s.querySelector('.balken').style.height = (Math.max(0.04, Math.min(1, Number(e.hoehe) || 0)) * 100).toFixed(1) + '%';
+    const wert = s.querySelector('.wert');
+    const text = e.anzeige && e.anzeige !== '–' ? e.anzeige : '';
+    if (wert.textContent !== text) wert.textContent = text;
+    const teile = (e.teile || []).map((z) => '<i class="' + (z === 'ok' ? 'ok' : z === 'fehler' ? 'fehler' : '') + '"></i>').join('');
+    const ort = s.querySelector('.teile');
+    if (ort.dataset.html !== teile) { ort.dataset.html = teile; ort.innerHTML = teile; }
+  });
+}
+
+function zeichneJetzt(d) {
+  const l = d.lauf, t = d.test;
+  if (t) {
+    setze('#jetztEinheit', t.einheit);
+    setze('#jetztWert', t.anzeige && t.anzeige !== '–' ? t.anzeige : '');
+    const programm = t.programm === 'prime95' ? 'Prime95' : t.programm === 'codetest' ? 'Code-Test' : 'y-cruncher';
+    setze('#jetztWie', programm + (t.name ? (t.programm === 'prime95' ? ', FFT ' : t.programm === 'codetest' ? ', Abschnitt ' : ', Test ') + t.name : '') + ', ' + dauer(Z.testSek(t)) + (t.dauer ? ' von ' + dauer(t.dauer) : ''));
+  } else {
+    setze('#jetztEinheit', l ? (STATUS[l.status] ? 'Lauf ' + STATUS[l.status][0] : '–') : 'Kein Lauf');
+    setze('#jetztWert', '');
+    setze('#jetztWie', l && l.status === 'laeuft' ? 'Nächster Test wird vorbereitet …' : '');
+  }
+}
+
+// Zahl groß, Einheit klein
+function messwert(sel, wert, einheit) {
+  const el = $(sel);
+  const html = wert == null ? '–' : esc(wert) + '<em>' + einheit + '</em>';
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+}
+
+function zeichneMesswerte(d) {
+  const m = d.live || {};
+  messwert('#temp', m.temp != null ? zahl(m.temp, 0) : null, '°C');
+  $('#temp').classList.toggle('heiss', m.temp != null && m.temp >= 95);
+  messwert('#leistung', m.leistung != null ? zahl(m.leistung, 0) : null, 'W');
+  messwert('#takt', d.test && d.test.takt > 0 ? zahl(d.test.takt / 1000, 2) : null, 'GHz');
+}
+
+function zeichneMeldungen(liste) {
+  const html = (liste || []).slice().reverse().slice(0, 4).map((e) =>
+    '<li class="' + esc(e.typ) + '"><time>' + esc(String(e.zeit || '').substring(11, 16)) + '</time><i></i><span>' + esc(e.text) + '</span></li>').join('');
+  const ol = $('#meldungen');
+  if (ol.dataset.html !== html) { ol.dataset.html = html; ol.innerHTML = html; }
+}
+
+function zeichneKopf(d) {
+  setze('#name', d.marke || 'ZenStep');
+  setze('#version', d.version ? 'v' + d.version : '');
+  document.title = (d.marke || 'ZenStep') + ' Fernanzeige';
+  const l = d.lauf;
+  const zustand = $('#zustand');
+  if (l) {
+    setze('#modus', l.nurVolllast ? 'Volllast' : (MODUS[l.modus] || l.modus));
+    setze('#phase', phaseText(l));
+    const s = STATUS[l.status] || [l.status, ''];
+    zustand.className = 'zustand ' + s[1];
+    setze('#zustandText', s[0]);
+  } else {
+    setze('#modus', 'Kein Lauf');
+    setze('#phase', d.cpu || '');
+    zustand.className = 'zustand';
+    setze('#zustandText', 'bereit');
+  }
+}
+
+// Laufzeit und Testfortschritt zwischen zwei Abfragen weiterzählen
+Z.laufSek = () => { const l = Z.d && Z.d.lauf; if (!l || l.dauer == null) return null; return l.dauer + (l.status === 'laeuft' ? (Date.now() - Z.zuletzt) / 1000 : 0); };
+Z.testSek = (t) => t.sekunden + (Date.now() - Z.zuletzt) / 1000;
+function ticken() {
+  const sek = Z.laufSek();
+  setze('#dauer', sek != null ? 'seit ' + dauer(sek) : '');
+  const t = Z.d && Z.d.test;
+  $('#testFeld').hidden = !t;
+  if (t) {
+    $('#testBalken').style.width = (t.dauer ? Math.min(100, (Z.testSek(t) / t.dauer) * 100) : 0).toFixed(1) + '%';
+    zeichneJetzt(Z.d);
+  } else {
+    $('#testBalken').style.width = '0%';
+  }
+  zeichneVerbindung();
+}
+
+function zeichneVerbindung() {
+  const weg = Z.fehlschlaege >= 2;
+  document.body.classList.toggle('ohne-verbindung', weg);
+  $('#getrennt').hidden = !weg;
+  if (!weg) return;
+  let text = Z.zuletzt ? 'Seit ' + dauer((Date.now() - Z.zuletzt) / 1000) + ' keine Antwort. Abgestürzt oder neu gestartet?' : 'Läuft das Programm, und ist die Fernanzeige in den Einstellungen an?';
+  if (Z.d && Z.d.test) text += ' Zuletzt geprüft: ' + Z.d.test.einheit + (Z.d.test.anzeige && Z.d.test.anzeige !== '–' ? ' bei ' + Z.d.test.anzeige : '') + '.';
+  setze('#getrenntText', text);
+}
+
+function zeichne(d) {
+  zeichneKopf(d);
+  zeichneRing(d.lauf);
+  zeichneBalken(d.einheiten);
+  zeichneJetzt(d);
+  zeichneMesswerte(d);
+  zeichneMeldungen(d.ereignisse);
+}
+
+async function abfragen() {
+  const steuer = typeof AbortController === 'function' ? new AbortController() : null;
+  const frist = setTimeout(() => { if (steuer) steuer.abort(); }, 4000);
+  try {
+    const antwort = await fetch('/status', { cache: 'no-store', signal: steuer ? steuer.signal : undefined });
+    if (!antwort.ok) throw new Error('HTTP ' + antwort.status);
+    const d = await antwort.json();
+    Z.d = d;
+    Z.zuletzt = Date.now();
+    Z.fehlschlaege = 0;
+    zeichne(d);
+  } catch (e) {
+    Z.fehlschlaege++;
+  } finally {
+    clearTimeout(frist);
+    ticken();
+    setTimeout(abfragen, 2000);
+  }
+}
+
+setInterval(ticken, 1000);
+abfragen();
+</script>
+</body>
+</html>

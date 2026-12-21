@@ -1,0 +1,229 @@
+# StepOC
+
+**Ein Programm, zwei Namen: Auf AMD Ryzen lotet ZenStep den Curve Optimizer aus,
+auf Intel lotet CoreStep den Takt aus. Kern für Kern, geprüft, unter Windows im
+Browser.**
+
+Beim Start erkennt das Programm den Prozessor und zeigt sich als ZenStep oder
+als CoreStep. Beide prüfen jeden Kern einzeln, setzen den nächsten Wert im
+laufenden Windows und gehen nach jedem bestandenen Test einen Schritt weiter.
+Kein Neustart für jeden Versuch, keine Tabelle von Hand: Am Ende stehen die
+Werte da, die du ins BIOS überträgst.
+
+## ZenStep für AMD Ryzen
+
+Auf einem Ryzen arbeitet ZenStep mit dem Curve Optimizer und senkt den Wert
+jedes Kerns, bis seine Grenze gefunden ist.
+
+![Der Prüfstand von ZenStep](docs/bilder/zenstep-pruefstand.webp)
+
+<sub>Alle Bilder zeigen erfundene Musterdaten.</sub>
+
+- **Curve Optimizer je Kern** lesen und setzen, gültig bis zum Neustart
+- **PBO-Grenzen:** PPT, TDC, EDC, Skalar und Boost-Grenze
+- **Die-Karte** mit den CCDs, dem 3D V-Cache und den bevorzugten Kernen
+- **Werte fürs BIOS:** das Ergebnis als Liste zum Übertragen
+- **Speicher:** Takt, Timings, Spannungen und Terminierung auf einer Seite
+
+<table>
+  <tr>
+    <th width="50%">Curve Optimizer</th>
+    <th width="50%">Speicher</th>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/curve-optimizer.webp" alt="Curve Optimizer, PBO-Grenzen und Profile"></td>
+    <td><img src="docs/bilder/speicher.webp" alt="Takt, Timings und Spannungen des Speichers"></td>
+  </tr>
+</table>
+
+## CoreStep für Intel
+
+Auf einem Intel-Prozessor arbeitet CoreStep mit dem Takt je Kern und hebt den
+Multiplikator, bis die Grenze gefunden ist. Ausgelegt ist es auf Core Ultra 200S
+(Arrow Lake).
+
+![Der Prüfstand von CoreStep mit P-Kernen und E-Gruppen](docs/bilder/corestep-pruefstand.webp)
+
+- **Takt je Kern:** P-Kerne einzeln, E-Kerne je Gruppe zu vier Kernen. Geprüft
+  wird trotzdem jeder E-Kern für sich.
+- **Erst die P-Kerne, dann die E-Gruppen.** Zum Schluss rechnen alle Kerne
+  gleichzeitig. Fällt dabei ein Kern aus, senkt CoreStep ihn um eine Stufe und
+  beginnt die Prüfung von vorn.
+- **Volllast** auch als eigener Modus: Alle Kerne rechnen gleichzeitig mit dem
+  aktuellen Takt.
+- **Spannung nur anheben:** ein Aufschlag bis +50 mV für alle Kerne gemeinsam,
+  absenken geht im BIOS. CoreStep läuft mit eingeschalteter Speicherintegrität
+  (VBS) und Undervolt Protection.
+- **Leistungsgrenzen** PL1 und PL2, gültig bis zum Neustart
+- **NGU und D2D:** Beide Takte lassen sich nur im BIOS ändern. CoreStep misst,
+  was eine Einstellung bei Latenz und Durchsatz des Speichers bringt, prüft sie
+  mit einem Stresstest und stellt die Messungen nebeneinander.
+- **Werte fürs BIOS:** die gefundenen Multiplikatoren je Kern und je E-Gruppe
+
+Die Seite Einrichtung zeigt, was CoreStep erkannt hat und was der Prozessor
+zulässt:
+
+![CoreStep erkennt den Prozessor und zeigt, was sich einstellen lässt](docs/bilder/corestep-erkennung.webp)
+
+<table>
+  <tr>
+    <th width="50%">Takt je Kern</th>
+    <th width="50%">NGU und D2D</th>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/takt-je-kern.webp" alt="Takt je Kern, Spannung und Leistungsgrenzen"></td>
+    <td><img src="docs/bilder/ngu-d2d.webp" alt="Messung und Vergleich von NGU und D2D"></td>
+  </tr>
+</table>
+
+## Was beide können
+
+- **Prüfen, Absichern, Ausloten:** *Prüfen* testet jeden Kern mit den aktuellen
+  Werten und verändert nichts. *Absichern* nimmt einen Kern nach einem Fehler
+  einen Schritt zurück, bis alle Kerne bestehen. *Ausloten* geht nach jedem
+  bestandenen Test einen Schritt weiter und sucht so die Grenze jedes Kerns.
+- **Drei Prüfprogramme:** y-cruncher, Prime95 und ein eigener Code-Test, der
+  Last wie beim Kompilieren erzeugt und jedes Ergebnis auf das Bit genau prüft.
+  Mit Lastwechseln springt der Kern dabei ständig zwischen Leerlauf und vollem
+  Takt.
+- **Profile:** Werte speichern, mit einem Klick anwenden oder nach jeder
+  Anmeldung setzen lassen. Gab es seit dem letzten Anwenden einen Absturz,
+  bleibt das Profil weg.
+- **Überwachung:** WHEA-Meldungen am geprüften Kern zählen als Fehler, auf
+  Wunsch pausiert eine Temperaturgrenze den Lauf. Nach einem Absturz geht der
+  Lauf nach der Anmeldung weiter, der abgestürzte Kern gilt als fehlgeschlagen.
+- **Benchmark** mit y-cruncher, je Kern oder mit allen Kernen, samt Vergleich
+  zweier Läufe
+- **RAM-Test** mit eigenem Prüfprogramm und einem Profil für DDR5, aufgebaut auf
+  anta777 Extreme und DDR5 Ryzen3D
+- **Fernanzeige:** den Fortschritt am Fernseher oder Handy im Heimnetz ansehen
+- **Protokoll** als Textdatei im Ordner `daten\protokolle`, je Tag eine
+
+<table>
+  <tr>
+    <th width="50%">Benchmark</th>
+    <th width="50%">RAM-Test</th>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/benchmark.webp" alt="Benchmark mit Vergleich je Kern"></td>
+    <td><img src="docs/bilder/ram-test.webp" alt="Laufender RAM-Test"></td>
+  </tr>
+</table>
+
+## So läuft das Ausloten
+
+ZenStep senkt den Wert eines Kerns in groben Schritten, bis der erste Test
+scheitert, und geht vom letzten stabilen Wert aus in feinen Schritten weiter.
+Auf die gefundene Grenze kommt ein Sicherheitsabstand. CoreStep hebt den Takt in
+Stufen zu 100 MHz, das Ergebnis ist der letzte bestandene Multiplikator. Zum
+Schluss prüfen beide ihre Ergebnisse noch einmal: ZenStep jeden Kern, während
+alle Werte gleichzeitig gelten, CoreStep zusätzlich alle Kerne zusammen unter
+Volllast. Schritte und Grenzen stellst du selbst ein.
+
+<table>
+  <tr>
+    <th width="50%">ZenStep senkt den Curve Optimizer</th>
+    <th width="50%">CoreStep hebt den Takt</th>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/zenstep-ausloten.webp" alt="Verlauf eines Kerns bei ZenStep"></td>
+    <td><img src="docs/bilder/corestep-ausloten.webp" alt="Verlauf eines P-Kerns bei CoreStep"></td>
+  </tr>
+</table>
+
+## Fernanzeige
+
+In den Einstellungen lässt sich eine zweite Seite nur zum Ansehen einschalten,
+etwa für den Fernseher oder das Handy im selben Netz. Steuern lässt sich von
+dort nichts.
+
+![Fernanzeige während des Auslotens mit CoreStep](docs/bilder/fernanzeige.webp)
+
+## Was du brauchst
+
+- **Windows 10 oder 11**, 64 Bit. Windows PowerShell 5.1 ist dort schon dabei.
+- **Administratorrechte**
+- für ZenStep einen **AMD Ryzen mit Curve Optimizer**, also ab Ryzen 5000
+  (entwickelt auf Ryzen 9000)
+- für CoreStep einen **Intel Core Ultra 200S**
+- den Treiber **PawnIO**. Das Programm installiert ihn auf Knopfdruck.
+- einmalig **Internet** für die Prüfprogramme (rund 120 MB) oder einen
+  vorhandenen Ordner von CoreCycler
+
+## Installation
+
+1. **Herunterladen und entpacken**, zum Beispiel nach `C:\Tools\ZenStep`. Kreuze
+   vor dem Entpacken in den Eigenschaften der ZIP-Datei *Zulassen* an.
+
+2. **`Start.cmd` starten.** Das Programm fragt nach Administratorrechten,
+   erkennt den Prozessor und öffnet die Oberfläche im Browser, als ZenStep oder
+   als CoreStep. Sie ist nur auf dem eigenen Rechner erreichbar. Das
+   Konsolenfenster bleibt offen, solange du das Programm benutzt.
+
+3. **Die Seite Einrichtung öffnen.** Sie zeigt, was noch fehlt. *Von GitHub
+   laden* holt y-cruncher, Prime95 und APICID aus dem Paket von CoreCycler, bei
+   ZenStep auch ZenStates-Core. Liegt CoreCycler schon auf dem Rechner, gibst du
+   stattdessen dessen Ordner an. *Installieren* lädt den offiziellen Installer
+   von PawnIO, prüft seine Signatur und richtet den Treiber ein.
+
+   ![Die Seite Einrichtung beim ersten Start, hier ZenStep](docs/bilder/zenstep-einrichtung.webp)
+
+4. **Auf dem Prüfstand** Modus und Prüfprogramm wählen und den Lauf starten.
+   Nach dem Ausloten stehen die Ergebnisse unter *Werte fürs BIOS*.
+
+## Aktualisieren
+
+Das Programm auf der Seite Einrichtung mit *Server beenden* schließen und die
+neue Fassung über die alte entpacken. Die Ordner `daten` (Einstellungen,
+Profile, Läufe, Protokolle) und `komponenten` (die geladenen Prüfprogramme)
+bleiben dabei erhalten.
+
+## Wenn etwas nicht geht
+
+- **Die Oberfläche ist zu:** `Start.cmd` noch einmal starten. Läuft das Programm
+  schon, öffnet es nur den Browser. Die Adresse steht auch im Konsolenfenster,
+  in der Regel `http://127.0.0.1:8495/`.
+- **ZenStep kann den Curve Optimizer nicht lesen:** Die Seite Einrichtung sagt
+  bei jedem Punkt, was fehlt. Meist ist es PawnIO oder ZenStates-Core.
+- **CoreStep meldet, die Übertaktungs-Mailbox antworte nicht:** Meist ist im
+  BIOS Intel 200S Boost an, er sperrt die Mailbox. Mit VBS muss außerdem die
+  Undervolt Protection eingeschaltet sein.
+- **Alles andere:** Das Protokoll in `daten\protokolle` hält fest, was passiert
+  ist.
+
+## Auf eigene Gefahr
+
+Wer die Grenze eines Prozessors sucht, bringt den Rechner absichtlich zum
+Fehler. Abstürze gehören dazu, und ein instabiler Rechner kann Dateien
+beschädigen. Speichere deine Arbeit vorher und halte eine Datensicherung bereit.
+Gesetzte Werte gelten bis zum nächsten Neustart, solange du kein Profil bei der
+Anmeldung setzen lässt. Was dauerhaft gelten soll, trägst du selbst ins BIOS
+ein. Eine Gewähr gibt es nicht.
+
+ZenStep und CoreStep sind ein privates Projekt und stehen in keiner Verbindung
+zu AMD oder Intel. Ryzen und Core sind Marken ihrer Inhaber.
+
+## Fremde Programme
+
+Nicht im Repository, das Programm lädt sie bei der Einrichtung aus dem Paket von
+[CoreCycler](https://github.com/sp00n/CoreCycler):
+[y-cruncher](http://www.numberworld.org/y-cruncher/),
+[Prime95](https://www.mersenne.org/download/),
+[ZenStates-Core](https://github.com/irusanov/ZenStates-Core) (GPL-3.0) mit
+inpoutx64 sowie APICID. Dazu kommt der Treiber [PawnIO](https://pawnio.eu/).
+
+Im Repository liegen:
+
+- die PawnIO-Module `IntelMSR.bin` und `IntelMCHBAR.bin` (LGPL-2.1, der Wortlaut
+  liegt daneben). Ihr Quelltext liegt bei
+  [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules).
+- `cc1.exe`, der C-Compiler aus GCC 16.2.0, für den Code-Test (GPL-3.0). Herkunft
+  und Quelltext stehen in [`werkzeuge/gcc/LIZENZ.txt`](werkzeuge/gcc/LIZENZ.txt).
+- die Schriften Archivo und JetBrains Mono (SIL Open Font License 1.1)
+
+Code-Test, RAM-Test und Speichermessung im Ordner `werkzeuge` sind aus den
+Quelltexten im Ordner `quelle` gebaut.
+
+## Lizenz
+
+GPL-3.0-or-later, der Wortlaut steht in [`LICENSE`](LICENSE).
