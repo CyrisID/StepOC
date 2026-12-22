@@ -5,6 +5,19 @@
  * Eine Zeile ist eine 64-Byte-Cachezeile (8 x 64 Bit). Geschrieben wird immer mit Non-Temporal-Stores:
  * Die Daten gehen am Cache vorbei in den Speicher, damit auch der 3D V-Cache keine Zugriffe abfängt
  * und das anschließende Lesen wirklich aus dem DRAM kommt.
+ *
+ * Reihenfolge: Ein Durchgang läuft am Stück oder mit Zeilensprung. Am Stück bleibt eine Zeile im DRAM für
+ * viele Zugriffe offen, der Datenbus ist am besten ausgelastet. Mit Zeilensprung liegt jeder Zugriff innerhalb
+ * eines Fensters von 1 MB rund 633 KB hinter dem vorigen (Fenster mal Goldener Schnitt) und trifft damit eine
+ * andere Zeile im DRAM, meist auch eine andere Bank. Der Speichercontroller muss für jeden Zugriff eine Zeile
+ * öffnen und wieder schließen. Das prüft tRCD, tRP, tRAS, tWR, tRTP, tRRD und tFAW bei jedem Zugriff. Laut
+ * Datenblatt braucht ein Modul bei ständig wechselnden Zeilen (IDD7) auch deutlich mehr Strom als beim Lesen oder
+ * Schreiben am Stück (IDD4R, IDD4W), solange der Datenbus dabei ausgelastet bleibt. Die Zugriffe innerhalb einer
+ * Speicherseite kommen nicht der Reihe nach, damit kein Prefetcher der CPU daraus wieder einen Datenstrom am
+ * Stück macht.
+ * Jede Cachezeile kommt trotzdem genau einmal je Durchgang an die Reihe, denn der Sprung ist ungerade und das
+ * Fenster eine Zweierpotenz. Gehämmert wird nicht: Eine Zeile im DRAM wird je Durchgang nur so oft geöffnet,
+ * wie sie Cachezeilen hat (64 je Teilkanal), danach zieht das Fenster weiter.
  */
 
 #define VERBINDE2(a, b) a##b
@@ -67,6 +80,24 @@ static inline zeile_t N(adressmuster)(uint64_t byte, uint64_t saat)
     return x ^ saat;
 }
 
+/* Nummer der k-ten Zeile eines Durchgangs über L Zeilen. Ein Rest, der kein ganzes Fenster füllt, läuft am Stück. */
+static inline size_t N(folge)(size_t k, size_t L, int art)
+{
+    size_t i = k;
+    if (art & F_SPRUNG) {
+        size_t f = k & ~(ZSR_FENSTER - 1);
+        if (f + ZSR_FENSTER <= L) i = f | (((k - f) * ZSR_SPRUNG) & (ZSR_FENSTER - 1));
+    }
+    return (art & F_AB) ? L - 1 - i : i;
+}
+
+/* Beim Zeilensprung hilft kein Prefetcher der CPU: Die übernächsten Zeilen werden von Hand angefordert,
+   damit genug Zugriffe gleichzeitig unterwegs sind und der Speicher ausgelastet bleibt. */
+#define N_VORAUS(zeiger, k, L, art) do { \
+        if (((art) & F_SPRUNG) && (k) + ZSR_VORAUS < (L)) \
+            _mm_prefetch((const char *)&(zeiger)[N(folge)((k) + ZSR_VORAUS, (L), (art))], _MM_HINT_T0); \
+    } while (0)
+
 #define N_PRUEFE(arbeiter, zeiger, erwartet, index) do { \
         zeile_t _gelesen = *(zeiger); \
         zeile_t _erwartet = (erwartet); \
@@ -81,19 +112,20 @@ static inline zeile_t N(adressmuster)(uint64_t byte, uint64_t saat)
 
 /* ---------------------------------------------------------------- Schritt 1: Zufallsmuster, volle Bandbreite */
 
-static void N(k_zufall)(Arbeiter *a, uint64_t saat, int abwaerts)
+static void N(k_zufall)(Arbeiter *a, uint64_t saat, int art)
 {
     zeile_t *p = a->zeilen;
     const size_t L = a->anzahl;
     const uint64_t g0 = a->erste;
     for (size_t k = 0; k < L; k++) {
-        size_t i = abwaerts ? L - 1 - k : k;
+        size_t i = N(folge)(k, L, art);
         N(strom)(&p[i], N(zufallsmuster)(g0 + i, saat));
         N_STOPP(k);
     }
     _mm_sfence();
     for (size_t k = 0; k < L; k++) {
-        size_t i = abwaerts ? L - 1 - k : k;
+        N_VORAUS(p, k, L, art);
+        size_t i = N(folge)(k, L, art);
         N_PRUEFE(a, &p[i], N(zufallsmuster)(g0 + i, saat), i);
         N_STOPP(k);
     }
@@ -128,63 +160,77 @@ static void N(k_pruefen)(Arbeiter *a, uint64_t saat)
 
 /* ---------------------------------------------------------------- Schritt 2: Spiegelkopie 512 Bit
  * Wie MirrorMove128 von anta777, aber mit 64-Byte-Zeilen: Hälfte A füllen, gespiegelt und invertiert
- * nach B kopieren (Lesen und Schreiben im Wechsel), B prüfen, zurückkopieren, A prüfen. */
+ * nach B kopieren (Lesen und Schreiben im Wechsel), B prüfen, zurückkopieren, A prüfen.
+ * Mit Zeilensprung springen Quelle und Ziel gleichzeitig durch ihre Hälften. */
 
-static void N(k_spiegel)(Arbeiter *a, uint64_t saat)
+static void N(k_spiegel)(Arbeiter *a, uint64_t saat, int art)
 {
     zeile_t *p = a->zeilen;
     const size_t H = a->anzahl / 2, L = 2 * H;
     const uint64_t g0 = a->erste;
     const zeile_t maske = { 0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull,
                             0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull, 0x5A5A5A5A5A5A5A5Aull };
-    for (size_t i = 0; i < H; i++) {
+    zeile_t *q = p + (L - 1);           /* q[-i] ist das Spiegelbild von p[i] */
+    for (size_t k = 0; k < H; k++) {
+        size_t i = N(folge)(k, H, art);
         N(strom)(&p[i], N(zufallsmuster)(g0 + i, saat));
-        N_STOPP(i);
+        N_STOPP(k);
     }
     _mm_sfence();
-    for (size_t i = 0; i < H; i++) {
+    for (size_t k = 0; k < H; k++) {
+        N_VORAUS(p, k, H, art);
+        size_t i = N(folge)(k, H, art);
         zeile_t v = p[i];
-        N(strom)(&p[L - 1 - i], ~v);
-        N_STOPP(i);
+        N(strom)(q - i, ~v);
+        N_STOPP(k);
     }
     _mm_sfence();
-    for (size_t i = 0; i < H; i++) {
-        N_PRUEFE(a, &p[L - 1 - i], ~N(zufallsmuster)(g0 + i, saat), L - 1 - i);
-        N_STOPP(i);
+    for (size_t k = 0; k < H; k++) {
+        if ((art & F_SPRUNG) && k + ZSR_VORAUS < H) _mm_prefetch((const char *)(q - N(folge)(k + ZSR_VORAUS, H, art)), _MM_HINT_T0);
+        size_t i = N(folge)(k, H, art);
+        N_PRUEFE(a, q - i, ~N(zufallsmuster)(g0 + i, saat), L - 1 - i);
+        N_STOPP(k);
     }
-    for (size_t i = 0; i < H; i++) {
-        zeile_t v = p[L - 1 - i];
+    for (size_t k = 0; k < H; k++) {
+        if ((art & F_SPRUNG) && k + ZSR_VORAUS < H) _mm_prefetch((const char *)(q - N(folge)(k + ZSR_VORAUS, H, art)), _MM_HINT_T0);
+        size_t i = N(folge)(k, H, art);
+        zeile_t v = *(q - i);
         N(strom)(&p[i], v ^ maske);
-        N_STOPP(i);
+        N_STOPP(k);
     }
     _mm_sfence();
-    for (size_t i = 0; i < H; i++) {
+    for (size_t k = 0; k < H; k++) {
+        N_VORAUS(p, k, H, art);
+        size_t i = N(folge)(k, H, art);
         N_PRUEFE(a, &p[i], ~N(zufallsmuster)(g0 + i, saat) ^ maske, i);
-        N_STOPP(i);
+        N_STOPP(k);
     }
     zaehlen(a, 7 * H);
 }
 
 /* ---------------------------------------------------------------- Schritt 3: Blockgrößen 1 bis 32 MB
- * Wie im Profil DDR5 Ryzen3D: Block schreiben und sofort prüfen, Block für Block. */
+ * Wie im Profil DDR5 Ryzen3D: Block schreiben und sofort prüfen, Block für Block.
+ * Mit Zeilensprung springen die Zugriffe innerhalb des Blocks. */
 
-static void N(k_bloecke)(Arbeiter *a, uint64_t saat, size_t block, int abwaerts)
+static void N(k_bloecke)(Arbeiter *a, uint64_t saat, size_t block, int art)
 {
-    zeile_t *p = a->zeilen;
     const size_t L = a->anzahl;
     const uint64_t g0 = a->erste;
     if (block == 0 || block > L) block = L;
     for (size_t b0 = 0; b0 < L; b0 += block) {
-        size_t b1 = b0 + block < L ? b0 + block : L;
+        const size_t n = b0 + block < L ? block : L - b0;
+        zeile_t *p = a->zeilen + b0;
+        const uint64_t g = g0 + b0;
         uint64_t s = saat ^ (b0 * 0x2545F4914F6CDD1Dull);
-        for (size_t k = b0; k < b1; k++) {
-            size_t i = abwaerts ? b1 - 1 - (k - b0) : k;
-            N(strom)(&p[i], N(zufallsmuster)(g0 + i, s));
+        for (size_t k = 0; k < n; k++) {
+            size_t i = N(folge)(k, n, art);
+            N(strom)(&p[i], N(zufallsmuster)(g + i, s));
         }
         _mm_sfence();
-        for (size_t k = b0; k < b1; k++) {
-            size_t i = abwaerts ? b1 - 1 - (k - b0) : k;
-            N_PRUEFE(a, &p[i], N(zufallsmuster)(g0 + i, s), i);
+        for (size_t k = 0; k < n; k++) {
+            N_VORAUS(p, k, n, art);
+            size_t i = N(folge)(k, n, art);
+            N_PRUEFE(a, &p[i], N(zufallsmuster)(g + i, s), b0 + i);
         }
         if (atomic_load_explicit(&g_stopp, memory_order_relaxed)) return;
     }
@@ -194,36 +240,44 @@ static void N(k_bloecke)(Arbeiter *a, uint64_t saat, size_t block, int abwaerts)
 /* ---------------------------------------------------------------- Schritt 4: Bitmuster mit vielen Wechseln
  * Lauf mit Invertierung (MATS+): Muster schreiben, aufsteigend lesen und invertiert zurückschreiben,
  * absteigend lesen und wieder umdrehen, zum Schluss prüfen. Die Grundmuster kippen zwischen den
- * beiden 32-Bit-Hälften jedes Worts alle Bits, also bei jedem Datentakt auf dem Bus. */
+ * beiden 32-Bit-Hälften jedes Worts alle Bits, also bei jedem Datentakt auf dem Bus.
+ * Mit Zeilensprung folgt weiter auf jede Zeile eine invertierte, weil der Sprung ungerade ist. */
 
-static void N(k_bitmuster)(Arbeiter *a, uint64_t grund)
+static void N(k_bitmuster)(Arbeiter *a, uint64_t grund, int art)
 {
     zeile_t *p = a->zeilen;
     const size_t L = a->anzahl;
     const uint64_t g0 = a->erste;
-    for (size_t i = 0; i < L; i++) {
+    const int zurueck = art ^ F_AB;
+    for (size_t k = 0; k < L; k++) {
+        size_t i = N(folge)(k, L, art);
         N(strom)(&p[i], N(wechselmuster)(g0 + i, grund));
-        N_STOPP(i);
-    }
-    _mm_sfence();
-    for (size_t i = 0; i < L; i++) {
-        zeile_t m = N(wechselmuster)(g0 + i, grund);
-        N_PRUEFE(a, &p[i], m, i);
-        N(strom)(&p[i], ~m);
-        N_STOPP(i);
+        N_STOPP(k);
     }
     _mm_sfence();
     for (size_t k = 0; k < L; k++) {
-        size_t i = L - 1 - k;
+        N_VORAUS(p, k, L, art);
+        size_t i = N(folge)(k, L, art);
+        zeile_t m = N(wechselmuster)(g0 + i, grund);
+        N_PRUEFE(a, &p[i], m, i);
+        N(strom)(&p[i], ~m);
+        N_STOPP(k);
+    }
+    _mm_sfence();
+    for (size_t k = 0; k < L; k++) {
+        N_VORAUS(p, k, L, zurueck);
+        size_t i = N(folge)(k, L, zurueck);
         zeile_t m = N(wechselmuster)(g0 + i, grund);
         N_PRUEFE(a, &p[i], ~m, i);
         N(strom)(&p[i], m);
         N_STOPP(k);
     }
     _mm_sfence();
-    for (size_t i = 0; i < L; i++) {
+    for (size_t k = 0; k < L; k++) {
+        N_VORAUS(p, k, L, art);
+        size_t i = N(folge)(k, L, art);
         N_PRUEFE(a, &p[i], N(wechselmuster)(g0 + i, grund), i);
-        N_STOPP(i);
+        N_STOPP(k);
     }
     zaehlen(a, 6 * L);
 }
@@ -308,6 +362,7 @@ const Kerne N(kerne) = {
 
 #undef N
 #undef N_PRUEFE
+#undef N_VORAUS
 #undef N_STOPP
 #undef VERBINDE
 #undef VERBINDE2

@@ -1479,7 +1479,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
             <div id="fbBloecke"></div>
             <div id="fbHinweise"></div>
             <div class="fb-zeile"><div class="rt-chips" id="fbChips"></div><button type="button" class="knopf leise" data-fb="bootetnicht">Startet nicht? Als „bootet nicht“ eintragen</button></div>
-            <p class="hinweis" id="fbHinweisText">Beide Takte lassen sich nur im BIOS ändern. Nach jeder Änderung neu starten, die Werte hier eintragen und prüfen. Werkswerte: NGU x26 (2,6&nbsp;GHz), D2D x21 (2,1&nbsp;GHz).</p>
+            <p class="hinweis" id="fbHinweisText">Beide Takte lassen sich nur im BIOS ändern. Nach jeder Änderung neu starten, die Werte hier eintragen und prüfen. Werkswerte: <span id="fbWerkText">NGU x26 (2,6&nbsp;GHz), D2D x21 (2,1&nbsp;GHz)</span>.</p>
           </div>
           <div class="fb-lauf" id="fbLauf" hidden></div>
         </section>
@@ -2678,12 +2678,16 @@ async function ladeIntelSpeicher() {
 const RT_SCHRITTE = [
   { name: 'Zufallsmuster, volle Bandbreite', kurz: 'Zufallsmuster', ziel: 'Speichercontroller, FCLK, SoC-Spannung', belastet: 'Speichercontroller, FCLK und SoC-Spannung', herkunft: 'verbessert', notiz: 'Grundlage: SimpleTest mit Zufallsmuster, jetzt mit AVX-512 und am Cache vorbei' },
   { name: 'Spiegelkopie 512 Bit', kurz: 'Spiegelkopie', ziel: 'Wechsel Lesen und Schreiben: tWTR, tRDWR, tWRRD', belastet: 'tWTR, tRDWR und tWRRD', herkunft: 'verbessert', notiz: 'Grundlage: MirrorMove128, jetzt viermal so breit' },
-  { name: 'Blockgrößen 1 bis 32 MB', kurz: 'Blockgrößen', ziel: 'Bankgruppen, 3D V-Cache wird umgangen', belastet: 'die Bankgruppen, am 3D V-Cache vorbei', herkunft: 'von anta777', notiz: 'aus dem Profil DDR5 Ryzen3D übernommen' },
+  { name: 'Blockgrößen 1 bis 32 MB', kurz: 'Blockgrößen', ziel: 'Bankgruppen, 3D V-Cache wird umgangen', belastet: 'die Bankgruppen, am 3D V-Cache vorbei', herkunft: 'verbessert', notiz: 'Grundlage: Profil DDR5 Ryzen3D, jetzt auch mit Zeilensprung im Block' },
   { name: 'Bitmuster mit vielen Wechseln', kurz: 'Bitmuster', ziel: 'Signalqualität: ODT, Rtt, Treiberstärken', belastet: 'ODT, Rtt und Treiberstärken', herkunft: 'neu' },
   { name: 'Zufallszugriffe über den ganzen Speicher', kurz: 'Zufallszugriffe', ziel: 'Zeilenwechsel: tRRD, tFAW, tRC', belastet: 'tRRD, tFAW und tRC', herkunft: 'neu' },
   { name: 'Adresstest', kurz: 'Adresstest', ziel: 'Adressierungsfehler', belastet: 'die Adressierung', herkunft: 'neu' },
-  { name: 'Refresh unter Last', kurz: 'Refresh unter Last', ziel: 'tRFC2, tRFCsb, tREFI', belastet: 'tRFC2, tRFCsb und tREFI', herkunft: 'verbessert', notiz: 'Grundlage: RefreshStable, jetzt ruht ein Teil, während der Rest Last erzeugt' }
+  { name: 'Refresh unter Last', kurz: 'Refresh unter Last', ziel: 'tRFC2, tRFCsb, tREFI', belastet: 'tRFC2, tRFCsb und tREFI', herkunft: 'verbessert', notiz: 'Grundlage: RefreshStable, jetzt ruht ein Teil, während der Rest Last erzeugt, zur Hälfte mit Zeilensprung' }
 ];
+// Die Schritte 1 bis 4 laufen in zwei Abschnitten (Feld „abschnitt“ im Stand des Tests).
+const RT_ABSCHNITT = { 1: 'Abschnitt 1 von 2: gemischt', 2: 'Abschnitt 2 von 2: Zeilensprung' };
+// Was der Zeilensprung zusätzlich prüft, für den Hinweis am Fehler.
+const RT_SPRUNG = 'tRCD, tRP, tRAS, tWR und tRTP';
 const RT_ZYKLEN = [1, 2, 3, 5, 10];
 const RT_MINUTEN = [10, 15, 30, 60];
 const RT_ERGEBNIS = { bestanden: ['fehlerfrei', 'ok'], fehler: ['Fehler', 'fehler'], absturz: ['Absturz', 'fehler'], abgebrochen: ['abgebrochen', ''], stoerung: ['Störung', 'warn'] };
@@ -2806,7 +2810,8 @@ function rtLaufTafel(s, r, st, formular) {
   if (r.status === 'vorbereitung' || (aktiv && !ps)) jetzt = '<b>Speicher wird vorbereitet</b><span>jeder Thread beschreibt seinen Bereich einmal</span>';
   else if (r.status === 'absturz') jetzt = '<b class="fehlertext">' + (st && st.zwischen && ps ? 'Absturz in der ' + rtZwischen(st) : ps ? 'Absturz in Schritt ' + ps + ': ' + d(ps).name : 'Absturz während der Vorbereitung') + '</b><span>' + esc(r.meldung) + '</span>';
   else if (e && !aktiv) jetzt = '<b class="fehlertext">' + (e.zwischen ? 'Fehler in der ' + rtZwischen(e) : 'Fehler in Schritt ' + e.schritt + ': ' + d(e.schritt).name) + '</b><span>belastet ' + (e.zwischen ? d(2) : d(e.schritt)).belastet + '</span>';
-  else if (aktiv) jetzt = '<b>' + (st.zwischen ? rtZwischen(st) : 'Schritt ' + ps + ' von 7: ' + d(ps).name) + '</b><span>belastet ' + (st.zwischen ? d(2) : d(ps)).belastet + '</span>';
+  else if (aktiv) jetzt = '<b>' + (st.zwischen ? rtZwischen(st) : 'Schritt ' + ps + ' von 7: ' + d(ps).name) + '</b><span>belastet ' + (st.zwischen ? d(2) : d(ps)).belastet + '</span>' +
+    (!st.zwischen && RT_ABSCHNITT[st.abschnitt] ? '<span>' + RT_ABSCHNITT[st.abschnitt] + '</span>' : '');
   else if (r.status === 'bestanden') jetzt = '<b>' + (r.zyklen === 1 ? 'Ein Zyklus' : r.zyklen + ' Zyklen') + ' ohne Fehler</b>';
   else if (r.status === 'abgebrochen') jetzt = '<b>Abgebrochen' + (ps ? ' in Schritt ' + ps + ': ' + d(ps).name : ' während der Vorbereitung') + '</b>' + (r.meldung ? '<span>' + esc(r.meldung) + '</span>' : '');
   else if (r.status === 'stoerung') jetzt = '<b class="fehlertext">Der Test konnte nicht laufen</b><span>' + esc(r.meldung) + '</span>';
@@ -2859,6 +2864,7 @@ function rtAblaufTafel(r, st) {
   }).join('');
   return '<h2 class="titel"><span id="rtMitteTitel">Ablauf eines Zyklus</span></h2>' +
     '<p class="rt-notiz">Zwischen den Schritten läuft jeweils kurz die Spiegelkopie, wie im Profil DDR5 Ryzen3D von anta777.</p>' +
+    '<p class="rt-notiz">Die Schritte 1 bis 4 laufen in zwei Abschnitten. Erst gemischt: Etwa die Hälfte der Threads springt bei jedem Zugriff in eine andere Zeile des DRAM, die anderen lesen und schreiben am Stück. Im letzten Drittel springen alle. Das prüft zusätzlich ' + RT_SPRUNG + '.</p>' +
     '<ol class="rt-schritte">' + liste + '</ol>';
 }
 
@@ -2881,9 +2887,13 @@ function rtFehlerTafel(e) {
     for (let i = 7; i >= 0; i--) zellen += '<i' + (kipp(by * 8 + i) ? ' class="kipp"' : '') + '></i>';
     bytes += '<div><div>' + zellen + '</div><span>Byte ' + by + '</span></div>';
   }
+  // Ab v0.38 meldet der Test, ob der fehlerhafte Durchgang mit Zeilensprung lief; ältere Einträge kennen das nicht.
+  const mitFolge = typeof e.sprung === 'boolean' && !e.zwischen && [1, 2, 3, 4, 7].includes(e.schritt);
+  const zugriffe = mitFolge ? (e.sprung ? 'mit Zeilensprung' : 'am Stück') : '';
   return '<h2 class="titel"><span id="rtMitteTitel">Fehler</span></h2>' +
     '<dl class="rt-angaben">' +
       angabe('Schritt', e.zwischen ? rtZwischen(e) : e.schritt + ' ' + d.name) +
+      (zugriffe ? angabe('Zugriffe', zugriffe) : '') +
       angabe('Zeitpunkt', hms(e.sekunden) + ' nach dem Start', 'mono') +
       angabe('Thread', e.thread + ' auf Kern ' + e.kern + ', CCD ' + e.ccd) +
       angabe('Stelle im Testbereich', 'bei ' + fmtZahl(e.stelle / 1073741824, 1) + ' GB', 'mono') +
@@ -2893,7 +2903,8 @@ function rtFehlerTafel(e) {
     '</dl>' +
     '<div class="rt-bitbox"><span>Umgekippte Bits im gelesenen 64-Bit-Wort, links Bit 63, rechts Bit 0</span>' +
       '<div class="rt-bits" role="img" aria-label="' + beschreibung + '">' + bytes + '</div></div>' +
-    '<p class="hinweis">Dieser Schritt belastet vor allem ' + (e.zwischen ? RT_SCHRITTE[1] : d).belastet + '.</p>';
+    '<p class="hinweis">Dieser Schritt belastet vor allem ' + (e.zwischen ? RT_SCHRITTE[1] : d).belastet + '.' +
+      (mitFolge && e.sprung ? ' Der Fehler fiel bei Zugriffen mit Zeilensprung, dort zählen zusätzlich ' + RT_SPRUNG + '.' : '') + '</p>';
 }
 
 function rtEinstTafel(r, st) {
@@ -3029,7 +3040,13 @@ const FB_BLOECKE = [
     text: 'Profil ZenStep DDR5. Findet Daten, die auf dem Weg zwischen Kernen und Speicher verfälscht werden.' }
 ];
 const FB_MERKMALE = ['Rechenfehler', 'verfälschte Daten', 'WHEA-Meldung', 'Absturz oder Bluescreen', 'bootet nicht'];
-const FB_WERK = { ngu: 26, d2d: 21 };
+// Werkswerte von NGU und D2D stehen je Prozessor in spezifikationen.json: Core Ultra 200S x26 und x21, die Plus-Modelle
+// x30 und x30. Ohne Eintrag gelten die Werte der Core Ultra 200S.
+const FB_WERK_200S = { ngu: 26, d2d: 21 };
+function fbWerk() {
+  const sp = Z.s && Z.s.spezifikation;
+  return sp && Number.isInteger(sp.ngu) && Number.isInteger(sp.d2d) ? { ngu: sp.ngu, d2d: sp.d2d } : FB_WERK_200S;
+}
 const FB_SCHRITTE = [
   { name: 'Latenz', ziel: 'ein Thread folgt einer zufälligen Kette durch den Speicher', wert: 'latenzNs', einheit: 'ns' },
   { name: 'Latenz unter Last', ziel: 'dieselbe Messung, während alle übrigen Kerne lesen', wert: 'latenzLastNs', einheit: 'ns' },
@@ -3060,8 +3077,9 @@ function fbWahl() {
   const w = Z.fabricWahl || {};
   // Aus v0.12 gemerkt sind nur die Minuten des RAM-Tests; „ohne“ bleibt „ohne“.
   const stufe = FB_STUFEN.some((x) => x.id === w.stufe) ? w.stufe : w.minuten === 0 ? 'ohne' : 'gruendlich';
+  const werk = fbWerk();
   return {
-    ngu: Number.isInteger(w.ngu) ? w.ngu : FB_WERK.ngu, d2d: Number.isInteger(w.d2d) ? w.d2d : FB_WERK.d2d,
+    ngu: Number.isInteger(w.ngu) ? w.ngu : werk.ngu, d2d: Number.isInteger(w.d2d) ? w.d2d : werk.d2d,
     vccsa: typeof w.vccsa === 'string' ? w.vccsa : '', vnnaon: typeof w.vnnaon === 'string' ? w.vnnaon : '', stufe: stufe
   };
 }
@@ -3081,7 +3099,8 @@ function fbAusFormular() {
 }
 // Bezug: die letzte Messung mit Werkswerten, ohne sie die erste Messung.
 function fbBezug(liste) {
-  const werk = liste.find((v) => v.ergebnis && v.eingabe && v.eingabe.ngu === FB_WERK.ngu && v.eingabe.d2d === FB_WERK.d2d);
+  const w = fbWerk();
+  const werk = liste.find((v) => v.ergebnis && v.eingabe && v.eingabe.ngu === w.ngu && v.eingabe.d2d === w.d2d);
   if (werk) return { e: werk, werk: true };
   const erste = liste.slice().reverse().find((v) => v.ergebnis);
   return erste ? { e: erste, werk: false } : null;
@@ -3177,6 +3196,8 @@ function fbFormAktualisieren(f) {
   setzeHtml($('#fbHinweise'), hinweise);
   $('#fbHinweise').hidden = !hinweise;
   $('#fbHinweisText').hidden = absturz;
+  const werk = fbWerk(), nb = (t) => t.replace(' ', '\u00a0');
+  $('#fbWerkText').textContent = 'NGU x' + werk.ngu + ' (' + nb(fbGhz(werk.ngu)) + '), D2D x' + werk.d2d + ' (' + nb(fbGhz(werk.d2d)) + ')';
 }
 
 const fbZeile = (n, name, ziel, zustand, art, anteil) => '<li><span class="rt-nr ' + art + '">' + n + '</span><div class="rt-schritt"><div><b>' + name + '</b></div><span>' + ziel + '</span></div>' +
@@ -3316,7 +3337,7 @@ function fbBiosTafel() {
     mit('Kopieren', erg.kopierenGBs, r.kopierenGBs, false, '%');
     if (teile.length) html += '<p class="hinweis">' + (b.werk ? 'Gegenüber Werk' : 'Gegenüber der ersten Messung') + ': ' + teile.join(', ') + '.</p>';
     if (beste.ramTakt && b.e.ramTakt && beste.ramTakt !== b.e.ramTakt) html += '<div class="warnzeile warn">Beim Bezug lief der Speicher mit ' + b.e.ramTakt + ' statt ' + beste.ramTakt + ' MT/s. Der Unterschied kommt dann nicht nur von NGU und D2D.</div>';
-  } else if (e.ngu === FB_WERK.ngu && e.d2d === FB_WERK.d2d) {
+  } else if (e.ngu === fbWerk().ngu && e.d2d === fbWerk().d2d) {
     html += '<p class="hinweis">Das sind die Werkswerte.</p>';
   }
   return html + '<div class="knoepfe"><button class="knopf klein" id="fbKopie">Als Liste kopieren</button></div>';

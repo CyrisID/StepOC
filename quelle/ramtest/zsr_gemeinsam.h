@@ -17,17 +17,24 @@ typedef struct Arbeiter {
     uint64_t erste;             /* Nummer der ersten Zeile im gesamten Testbereich */
     uint64_t zufall;            /* Zustand der Zufallszugriffe */
     int index, cpu, kern, ccd;
+    int folge;                  /* Reihenfolge des laufenden Durchgangs (F_...) */
     _Atomic uint64_t bytes;     /* bewegte Daten */
     _Atomic uint64_t fehler;    /* fehlerhafte Zeilen */
 } __attribute__((aligned(128))) Arbeiter;
+
+/* Reihenfolge eines Durchgangs: aufwärts oder abwärts, am Stück oder mit Zeilensprung (siehe zsr_kerne.h). */
+enum { F_AUF = 0, F_AB = 1, F_SPRUNG = 2 };
+#define ZSR_FENSTER ((size_t)16384)     /* Cachezeilen je Sprungfenster: 1 MB, eine Zweierpotenz */
+#define ZSR_SPRUNG ((size_t)10127)      /* Abstand zweier Zugriffe im Fenster: rund 633 KB, ungerade (Goldener Schnitt) */
+#define ZSR_VORAUS ((size_t)48)         /* so viele Lesezugriffe sind beim Zeilensprung gleichzeitig unterwegs */
 
 typedef struct Kerne {
     void (*zufall)(Arbeiter *, uint64_t, int);
     void (*fuellen)(Arbeiter *, uint64_t);
     void (*pruefen)(Arbeiter *, uint64_t);
-    void (*spiegel)(Arbeiter *, uint64_t);
+    void (*spiegel)(Arbeiter *, uint64_t, int);
     void (*bloecke)(Arbeiter *, uint64_t, size_t, int);
-    void (*bitmuster)(Arbeiter *, uint64_t);
+    void (*bitmuster)(Arbeiter *, uint64_t, int);
     void (*zugriffe)(Arbeiter *, uint64_t);
     void (*adresse)(Arbeiter *, uint64_t);
 } Kerne;

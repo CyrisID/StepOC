@@ -1,6 +1,6 @@
 {
- "stand": "2026-11-20",
- "hinweis": "Originaltakte laut Hersteller. Intel: turboP = Turbo der P-Kerne (Turbo Boost 2.0), turboMax3 = Turbo Boost Max 3.0 der zwei bevorzugten Kerne, tvb = Thermal Velocity Boost, turboE = Turbo der E-Kerne, je in GHz. AMD: boost = maximaler Boost, basis = Grundtakt, je in GHz.",
+ "stand": "2026-12-22",
+ "hinweis": "Originaltakte laut Hersteller. Intel: turboP = Turbo der P-Kerne (Turbo Boost 2.0), turboMax3 = Turbo Boost Max 3.0 der zwei bevorzugten Kerne, tvb = Thermal Velocity Boost, turboE = Turbo der E-Kerne, je in GHz; ngu und d2d = Werkswerte der Takte NGU und D2D als Multiplikator (x26 = 2,6 GHz), nur bei Arrow Lake. AMD: boost = maximaler Boost, basis = Grundtakt, je in GHz.",
  "quellen": [
   "Intel ARK (ark.intel.com)",
   "AMD Produktseiten (amd.com)",
@@ -19,7 +19,9 @@
    "turboP": 5.5,
    "turboMax3": 5.6,
    "tvb": 5.7,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 26,
+   "d2d": 21
   },
   {
    "modell": "Core Ultra 7 265K",
@@ -31,7 +33,9 @@
    "turboP": 5.4,
    "turboMax3": 5.5,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 26,
+   "d2d": 21
   },
   {
    "modell": "Core Ultra 7 265KF",
@@ -43,7 +47,9 @@
    "turboP": 5.4,
    "turboMax3": 5.5,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 26,
+   "d2d": 21
   },
   {
    "modell": "Core Ultra 5 245K",
@@ -55,7 +61,9 @@
    "turboP": 5.2,
    "turboMax3": null,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 26,
+   "d2d": 21
   },
   {
    "modell": "Core Ultra 5 245KF",
@@ -67,7 +75,9 @@
    "turboP": 5.2,
    "turboMax3": null,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 26,
+   "d2d": 21
   },
   {
    "modell": "Core Ultra 7 270K Plus",
@@ -79,7 +89,9 @@
    "turboP": 5.4,
    "turboMax3": 5.5,
    "tvb": null,
-   "turboE": 4.7
+   "turboE": 4.7,
+   "ngu": 30,
+   "d2d": 30
   },
   {
    "modell": "Core Ultra 5 250K Plus",
@@ -91,7 +103,9 @@
    "turboP": 5.3,
    "turboMax3": null,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 30,
+   "d2d": 30
   },
   {
    "modell": "Core Ultra 5 250KF Plus",
@@ -103,7 +117,9 @@
    "turboP": 5.3,
    "turboMax3": null,
    "tvb": null,
-   "turboE": 4.6
+   "turboE": 4.6,
+   "ngu": 30,
+   "d2d": 30
   },
   {
    "modell": "Core i9-14900KS",

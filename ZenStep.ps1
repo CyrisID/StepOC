@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.37'
+$Script:Version = '0.38'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -5943,6 +5943,39 @@ function Get-RamSchrittText($fehler) {
     return 'unbekanntem Schritt'
 }
 
+# Nur fürs Protokoll: Dauer und mittlerer Durchsatz je Schritt und Abschnitt. Die Zeile entsteht am Ende des Abschnitts.
+# Damit lässt sich ein Sensorprotokoll daneben legen, etwa die Leistung je Riegel aus HWiNFO.
+function Write-RamAbschnitt($stand) {
+    $ram = $Script:Ram
+    if ($ram.intern -or $null -eq $stand.bewegtGB) { return }
+    $schluessel = ''
+    if ([string]$stand.zustand -eq 'laeuft' -and [int]$stand.schritt -ge 1) {
+        $schluessel = [string]$stand.zyklus + '|' + [string]$stand.schritt + '|' + [string]$stand.zwischen + '|' + [string]$stand.abschnitt
+    }
+    $alt = $ram.abschnitt
+    if ($alt -and $alt.schluessel -eq $schluessel) { return }
+    if ($alt) {
+        $dauer = [double]$stand.sekunden - [double]$alt.sekunden
+        $menge = [double]$stand.bewegtGB - [double]$alt.bewegtGB
+        if ($dauer -ge 1) {
+            Write-Log 'info' ('RAM-Test ' + $alt.text + ': ' + $dauer.ToString('0', $Script:Deutsch) + ' s, ' + ($menge / $dauer).ToString('0.0', $Script:Deutsch) + ' GB/s')
+        }
+    }
+    $ram.abschnitt = $null
+    if (-not $schluessel) { return }
+    $nummer = [int]$stand.schritt
+    $text = 'Zyklus ' + [int]$stand.zyklus + ', '
+    if ($stand.zwischen -eq $true) {
+        $text += 'Spiegelkopie vor Schritt ' + $nummer
+    } else {
+        $text += 'Schritt ' + $nummer
+        if ($nummer -le 7) { $text += ' ' + $Script:RamSchritte[$nummer - 1] }
+        if ([int]$stand.abschnitt -eq 1) { $text += ', gemischt' }
+        if ([int]$stand.abschnitt -eq 2) { $text += ', alle mit Zeilensprung' }
+    }
+    $ram.abschnitt = @{ schluessel = $schluessel; sekunden = [double]$stand.sekunden; bewegtGB = [double]$stand.bewegtGB; text = $text }
+}
+
 # Stand der Speichereinstellungen beim Start, aus denselben Daten wie der Bereich Speicher.
 function Get-RamEinstellung {
     # CoreStep: Timings aus dem Speichercontroller (Arrow Lake), sonst läuft der Test ohne sie.
@@ -5986,7 +6019,7 @@ function Start-RamTest($anfrage) {
     $Script:Ram = @{
         id = $jetzt.ToString('yyyyMMdd-HHmmss'); zeit = Get-Zeitstempel; status = 'vorbereitung'
         zyklen = $zyklen; minuten = $minuten; anhalten = $anhalten; einstellung = $einstellung
-        stand = $null; whea = 0; fehlerGemeldet = $false; meldung = ''; intern = $intern
+        stand = $null; whea = 0; fehlerGemeldet = $false; meldung = ''; intern = $intern; abschnitt = $null
     }
     $Script:RamVersion++
     # Als Block des Stresstests für NGU und D2D meldet der RAM-Test über den Stresstest.
@@ -6011,6 +6044,7 @@ function Update-RamStand {
     $ram = $Script:Ram
     $ram.stand = $stand
     if (@('vorbereitung', 'laeuft') -contains [string]$stand.zustand) { $ram.status = [string]$stand.zustand }
+    try { Write-RamAbschnitt $stand } catch { }
     # Ohne große Seiten trifft ein Lesefehler leichter die Seitenzuordnung statt der Testdaten: einmal je Lauf sagen, warum.
     if (-not $ram.seitenGemeldet -and [string]$stand.zustand -eq 'laeuft' -and $stand.grosseSeiten -eq $false) {
         $ram.seitenGemeldet = $true
@@ -6022,7 +6056,9 @@ function Update-RamStand {
     }
     if ($stand.ersterFehler -and -not $ram.fehlerGemeldet) {
         $ram.fehlerGemeldet = $true
-        if (-not $ram.intern) { Write-Ereignis 'fehler' ('RAM-Test: Fehler in ' + (Get-RamSchrittText $stand.ersterFehler) + ' nach ' + (Format-Hms ([double]$stand.ersterFehler.sekunden)) + '.') }
+        $zugriffe = ''
+        if ($stand.ersterFehler.sprung -eq $true) { $zugriffe = ' bei Zugriffen mit Zeilensprung' }
+        if (-not $ram.intern) { Write-Ereignis 'fehler' ('RAM-Test: Fehler in ' + (Get-RamSchrittText $stand.ersterFehler) + $zugriffe + ' nach ' + (Format-Hms ([double]$stand.ersterFehler.sekunden)) + '.') }
     }
 }
 

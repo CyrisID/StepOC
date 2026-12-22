@@ -1,6 +1,10 @@
 /*
  * ZenStep RAM-Test
  * Ein Profil, ZenStep DDR5, aufgebaut auf anta777 Extreme und DDR5 Ryzen3D.
+ * Ab 0.12 laufen die Schritte 1 bis 4 in zwei Abschnitten mit Zeilensprung (siehe zsr_kerne.h): Erst gemischt,
+ * dabei springt etwa die Hälfte der Threads von Zeile zu Zeile, während die anderen am Stück lesen und schreiben
+ * und den Datenbus voll halten sollen. Im letzten Drittel springen alle Threads.
+ * In Schritt 7 erzeugen die Threads ihre Last ebenfalls gemischt.
  *
  * zsramtest --status <datei> [--zyklen N] [--minuten M] [--stopp 0|1] [--reserve-mb X]
  * Große Seiten (2 MB) braucht das Recht „Sperren von Seiten im Speicher“, sonst laufen normale Seiten (4 KB).
@@ -45,7 +49,7 @@ typedef char zeichen;
 #  define text_laenge strlen
 #endif
 
-#define VERSION "0.11"
+#define VERSION "0.12"
 #define MAX_THREADS 64
 #define MB (1024ull * 1024ull)
 #define PFAD 1024
@@ -53,15 +57,18 @@ typedef char zeichen;
 enum { PH_ENDE, PH_VORBEREITUNG, PH_ZUFALL, PH_SPIEGEL, PH_BLOECKE, PH_BITMUSTER, PH_ZUGRIFFE, PH_ADRESSE, PH_REFRESH, PH_ZWISCHEN };
 enum { GRUND_KEINER, GRUND_FEHLER, GRUND_ABBRUCH };
 
+/* Abschnitte der Schritte 1 bis 4 */
+enum { AB_KEINER, AB_GEMISCHT, AB_SPRUNG };
+
 typedef struct Phase {
-    int art, zyklus, schritt, zwischen, runde;
+    int art, zyklus, schritt, zwischen, abschnitt, runde;
     uint64_t saat;
     double ende;
 } Phase;
 
 typedef struct ErsterFehler {
     double sekunden;
-    int zyklus, schritt, zwischen, thread, cpu, kern, ccd, woerter, bits;
+    int zyklus, schritt, zwischen, abschnitt, sprung, thread, cpu, kern, ccd, woerter, bits;
     uint64_t stelle, erwartet, gelesen;
 } ErsterFehler;
 
@@ -74,6 +81,10 @@ static const uint64_t BITMUSTER[8] = {
     0x0000FFFF0000FFFFull, 0x00000000FFFFFFFFull, 0x0000000000000001ull, 0x7FFFFFFFFFFFFFFFull,
 };
 static const unsigned BLOCK_MB[5] = { 1, 4, 8, 16, 32 };
+/* Durchgänge im Wechsel: am Stück auf und ab, dann mit Zeilensprung auf und ab. */
+static const int FOLGE[4] = { F_AUF, F_AB, F_SPRUNG, F_SPRUNG | F_AB };
+/* Anteil des gemischten Abschnitts an den Schritten 1 bis 4, der Rest läuft ganz mit Zeilensprung. */
+#define ANTEIL_GEMISCHT (2.0 / 3.0)
 
 atomic_int g_stopp;
 static atomic_int g_grund;
@@ -92,7 +103,7 @@ static double g_start, g_gesamt, g_test_fehler = -1, g_vorbereitung;
 static uint64_t g_bytes_gesamt;
 static unsigned g_takt;
 /* Anzeige: aktueller Zyklus und Schritt mit seinem Zeitfenster */
-static int g_zyklus, g_zyklen, g_schritt, g_zwischen;
+static int g_zyklus, g_zyklen, g_schritt, g_zwischen, g_abschnitt;
 static double g_fenster_beginn, g_fenster_ende;
 static zeichen g_pfad_status[PFAD], g_pfad_neu[PFAD], g_pfad_stopp[PFAD];
 
@@ -369,6 +380,8 @@ void fehler_melden(Arbeiter *a, size_t index, const uint64_t gelesen[8], const u
         e->zyklus = g_phase.zyklus;
         e->schritt = g_phase.schritt;
         e->zwischen = g_phase.zwischen;
+        e->abschnitt = g_phase.abschnitt;
+        e->sprung = (a->folge & F_SPRUNG) != 0;
         e->thread = a->index;
         e->cpu = a->cpu;
         e->kern = a->kern;
@@ -400,37 +413,53 @@ static void fehler_einbauen(void)
 
 static int gestoppt(void) { return atomic_load_explicit(&g_stopp, memory_order_relaxed); }
 
+/* Reihenfolge des Durchgangs p für diesen Thread. Gemischt: Die Threads sind gegeneinander versetzt, sodass immer etwa
+   die Hälfte springt. Die anderen lesen und schreiben am Stück und füllen die Lücken auf dem Datenbus, die beim
+   Öffnen und Schließen der Zeilen entstehen. Im Abschnitt mit Zeilensprung springen alle. */
+static int folge_fuer(const Arbeiter *a, const Phase *ph, uint64_t p)
+{
+    if (ph->abschnitt == AB_SPRUNG) return F_SPRUNG | (int)(p & 1);
+    return FOLGE[(p + (uint64_t)a->index) & 3];
+}
+
 static void refresh_runde(Arbeiter *a, const Phase *ph)
 {
     const Kerne *k = g_kerne;
     /* Abwechselnd ruht eine Hälfte der Threads mit ihrem Bereich, die andere erzeugt Last. */
     int ruht = g_threads == 1 || ((a->index + ph->runde) & 1) == 0;
     if (ruht) {
+        a->folge = F_AUF;
         k->fuellen(a, ph->saat);
         while (!gestoppt() && jetzt() < ph->ende) schlafen_ms(20);
         if (!gestoppt()) k->pruefen(a, ph->saat);
     } else {
-        for (uint64_t p = 0; !gestoppt() && jetzt() < ph->ende; p++)
-            k->zufall(a, ph->saat ^ (0xA0761D6478BD642Full + p), (int)(p & 1));
+        for (uint64_t p = 0; !gestoppt() && jetzt() < ph->ende; p++) {
+            a->folge = folge_fuer(a, ph, p);
+            k->zufall(a, ph->saat ^ (0xA0761D6478BD642Full + p), a->folge);
+        }
     }
 }
 
 static void phase_laufen(Arbeiter *a, const Phase *ph)
 {
     const Kerne *k = g_kerne;
+    a->folge = F_AUF;
     switch (ph->art) {
     case PH_VORBEREITUNG: k->fuellen(a, ph->saat); return;
-    case PH_ZWISCHEN: k->spiegel(a, ph->saat); return;
+    case PH_ZWISCHEN: k->spiegel(a, ph->saat, F_AUF); return;
     case PH_REFRESH: refresh_runde(a, ph); return;
     }
     uint64_t p = 0;
     do {
         uint64_t s = ph->saat + p * 0xD1B54A32D192ED03ull;
         switch (ph->art) {
-        case PH_ZUFALL: k->zufall(a, s, (int)(p & 1)); break;
-        case PH_SPIEGEL: k->spiegel(a, s); break;
-        case PH_BLOECKE: k->bloecke(a, s, (size_t)BLOCK_MB[p % 5] * (MB / 64), (int)((p / 5) & 1)); break;
-        case PH_BITMUSTER: k->bitmuster(a, BITMUSTER[p % 8]); break;
+        case PH_ZUFALL: a->folge = folge_fuer(a, ph, p); k->zufall(a, s, a->folge); break;
+        case PH_SPIEGEL: a->folge = folge_fuer(a, ph, p); k->spiegel(a, s, a->folge); break;
+        /* Fünf Blockgrößen und vier Reihenfolgen: Nach 20 Durchgängen hatte jede Größe jede Reihenfolge. */
+        case PH_BLOECKE: a->folge = folge_fuer(a, ph, p); k->bloecke(a, s, (size_t)BLOCK_MB[p % 5] * (MB / 64), a->folge); break;
+        /* Je Grundmuster ein Durchgang. Mit p / 8 verschiebt sich die Reihenfolge von Runde zu Runde, sonst bekäme
+           jedes der acht Grundmuster immer dieselbe. */
+        case PH_BITMUSTER: a->folge = folge_fuer(a, ph, p + p / 8); k->bitmuster(a, BITMUSTER[p % 8], a->folge); break;
         case PH_ZUGRIFFE: k->zugriffe(a, s); break;
         case PH_ADRESSE: k->adresse(a, s); break;
         }
@@ -490,21 +519,23 @@ static int status_schreiben(const char *zustand, const char *meldung, int versuc
     }
     int n = snprintf(b, sizeof b,
         "{\"version\":\"%s\",\"pid\":%lu,\"takt\":%u,\"zustand\":\"%s\",\"meldung\":%s%s%s,"
-        "\"profil\":\"ZenStep DDR5\",\"zyklus\":%d,\"zyklen\":%d,\"schritt\":%d,\"schritte\":7,\"zwischen\":%s,"
+        "\"profil\":\"ZenStep DDR5\",\"zyklus\":%d,\"zyklen\":%d,\"schritt\":%d,\"schritte\":7,\"zwischen\":%s,\"abschnitt\":%d,"
         "\"schrittAnteil\":%.3f,\"sekunden\":%.1f,\"gesamtSekunden\":%.0f,\"vorbereitungSekunden\":%.1f,"
-        "\"fehler\":%llu,\"durchsatzGBs\":%.1f,\"mbImTest\":%llu,\"threads\":%d,\"ccds\":%d,"
+        "\"fehler\":%llu,\"durchsatzGBs\":%.1f,\"bewegtGB\":%.1f,\"mbImTest\":%llu,\"threads\":%d,\"ccds\":%d,"
         "\"grosseSeiten\":%s,\"seitenGrund\":%s,\"avx512\":%s,\"anhalten\":%s,\"ersterFehler\":",
         VERSION, prozess_id(), ++g_takt, zustand, meldung ? "\"" : "", meldung ? meldung : "null", meldung ? "\"" : "",
-        g_zyklus, g_zyklen, g_schritt, g_zwischen ? "true" : "false", anteil, sekunden, g_gesamt, g_vorbereitung,
-        (unsigned long long)fehler, g_letzter_durchsatz, (unsigned long long)(g_bytes_gesamt / MB), g_threads, g_ccds,
+        g_zyklus, g_zyklen, g_schritt, g_zwischen ? "true" : "false", g_abschnitt, anteil, sekunden, g_gesamt, g_vorbereitung,
+        (unsigned long long)fehler, g_letzter_durchsatz, (double)bytes / 1e9, (unsigned long long)(g_bytes_gesamt / MB), g_threads, g_ccds,
         g_grosse_seiten ? "true" : "false", g_seiten_grund == 1 ? "\"recht\"" : g_seiten_grund == 2 ? "\"speicher\"" : "null",
         g_avx512 ? "true" : "false", g_anhalten ? "true" : "false");
     if (atomic_load_explicit(&g_erster_da, memory_order_acquire)) {
         const ErsterFehler *e = &g_erster;
         n += snprintf(b + n, sizeof b - n,
-            "{\"sekunden\":%.1f,\"zyklus\":%d,\"schritt\":%d,\"zwischen\":%s,\"thread\":%d,\"cpu\":%d,\"kern\":%d,\"ccd\":%d,"
+            "{\"sekunden\":%.1f,\"zyklus\":%d,\"schritt\":%d,\"zwischen\":%s,\"abschnitt\":%d,\"sprung\":%s,"
+            "\"thread\":%d,\"cpu\":%d,\"kern\":%d,\"ccd\":%d,"
             "\"stelle\":%llu,\"erwartet\":\"%016llX\",\"gelesen\":\"%016llX\",\"woerter\":%d,\"bits\":%d}}",
-            e->sekunden, e->zyklus, e->schritt, e->zwischen ? "true" : "false", e->thread, e->cpu, e->kern, e->ccd,
+            e->sekunden, e->zyklus, e->schritt, e->zwischen ? "true" : "false", e->abschnitt, e->sprung ? "true" : "false",
+            e->thread, e->cpu, e->kern, e->ccd,
             (unsigned long long)e->stelle, (unsigned long long)e->erwartet, (unsigned long long)e->gelesen,
             e->woerter, e->bits);
     } else {
@@ -548,6 +579,7 @@ static void phase_alle(int art, int runde, double ende)
     g_phase.zyklus = g_zyklus;
     g_phase.schritt = g_schritt;
     g_phase.zwischen = g_zwischen;
+    g_phase.abschnitt = g_abschnitt;
     g_phase.runde = runde;
     g_phase.saat = saat;
     g_phase.ende = ende;
@@ -573,8 +605,21 @@ static void schritt_laufen(int zyklus, int schritt, double beginn, double ende)
         g_zwischen = 0;
         if (gestoppt()) return;
     }
-    if (ART[schritt - 1] != PH_REFRESH) {
-        phase_alle(ART[schritt - 1], 0, ende);
+    const int art = ART[schritt - 1];
+    if (art == PH_ZUFALL || art == PH_SPIEGEL || art == PH_BLOECKE || art == PH_BITMUSTER) {
+        /* Zwei Abschnitte: erst gemischt, im letzten Drittel springen alle Threads. */
+        double t = jetzt();
+        g_abschnitt = AB_GEMISCHT;
+        phase_alle(art, 0, t + (ende - t) * ANTEIL_GEMISCHT);
+        if (!gestoppt()) {
+            g_abschnitt = AB_SPRUNG;
+            phase_alle(art, 0, ende);
+        }
+        g_abschnitt = AB_KEINER;
+        return;
+    }
+    if (art != PH_REFRESH) {
+        phase_alle(art, 0, ende);
         return;
     }
     /* Refresh unter Last: Ruhezeit je Runde, mindestens zwei Runden, damit jeder Bereich einmal ruht. */
