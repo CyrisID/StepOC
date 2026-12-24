@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.38'
+$Script:Version = '0.40'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -2239,7 +2239,7 @@ function Get-StandardEinstellungen {
         }
         pruefen         = @{ zyklen = 1; beiFehlerAnhalten = $false; nurUebertaktet = $true }
         lastwechsel     = @{ aktiv = $true }
-        codetest        = @{ compiler = $true }
+        codetest        = @{ compiler = $true; volllastMinuten = 60 }
         whea            = @{ aktiv = $true; alsFehler = $true }
         grenzen         = @{ temperatur = 0 }
         fortsetzen      = @{ aktiv = $true; countdown = 60 }
@@ -2314,6 +2314,7 @@ function Test-Einstellungen($e) {
     $e.pruefen.nurUebertaktet = ConvertTo-Bool $e.pruefen.nurUebertaktet $true
     $e.lastwechsel.aktiv = ConvertTo-Bool $e.lastwechsel.aktiv $true
     $e.codetest.compiler = ConvertTo-Bool $e.codetest.compiler $true
+    $e.codetest.volllastMinuten = Limit-Zahl $e.codetest.volllastMinuten 0 1440 60
     $e.whea.aktiv = ConvertTo-Bool $e.whea.aktiv $true
     $e.whea.alsFehler = ConvertTo-Bool $e.whea.alsFehler $true
     $e.grenzen.temperatur = Limit-Zahl $e.grenzen.temperatur 0 110 0
@@ -2336,7 +2337,17 @@ function Test-Einstellungen($e) {
 function Read-Einstellungen {
     $einst = Get-StandardEinstellungen
     $gespeichert = Read-Json $Pfade.Einst
-    if ($gespeichert) { $einst = Merge-Tabelle $einst $gespeichert }
+    if ($gespeichert) {
+        $einst = Merge-Tabelle $einst $gespeichert
+        # Bis v0.38 galt die Volllastzeit der Automatik auch für den Code-Test. Wer sie geändert hatte, behält seinen Wert.
+        $alt = $gespeichert.automatik
+        $code = $gespeichert.codetest
+        $hatEigene = ($code -is [hashtable] -and $code.ContainsKey('volllastMinuten'))
+        if (-not $hatEigene -and $alt -is [hashtable] -and $alt.ContainsKey('volllastMinuten')) {
+            $minuten = Limit-Zahl $alt.volllastMinuten 0 240 10
+            if ($minuten -ne 10) { $einst.codetest.volllastMinuten = $minuten }
+        }
+    }
     Test-Einstellungen $einst
     return $einst
 }
@@ -3688,6 +3699,12 @@ function Get-Laufzeit($einst) {
     return [int]$einst.laufzeitMinuten * 60
 }
 
+# Dauer der Volllastprüfung in Minuten: Der Code-Test hat eine eigene Zeit, y-cruncher rechnet nach der aus der Automatik.
+function Get-VolllastMinuten($einst) {
+    if ([string]$einst.programm -eq 'codetest') { return [int]$einst.codetest.volllastMinuten }
+    return [int]$einst.automatik.volllastMinuten
+}
+
 function Get-FftBereich($p95) {
     $riesig = @{ SSE = @(8960, 32768); AVX = @(8960, 32768); AVX2 = @(8960, 51200); AVX512 = @(8400, 65536) }
     $modus = [string]$p95.modus
@@ -4274,6 +4291,12 @@ function Update-AlterLauf($lauf) {
         $auto.volllastMinuten = [int]$Script:Einst.automatik.volllastMinuten
         $geaendert = $true
     }
+    # Bis v0.38 galt diese Zeit auch für den Code-Test; ein damit begonnener Lauf behält sie.
+    $code = $lauf.einstellungen.codetest
+    if ($code -is [hashtable] -and $null -eq $code.volllastMinuten) {
+        $code.volllastMinuten = [int]$auto.volllastMinuten
+        $geaendert = $true
+    }
     if ($Cpu.intel -and [int]$auto.sicherheitsabstand -gt 0) {
         $alt = [int]$auto.sicherheitsabstand
         $auto.sicherheitsabstand = 0
@@ -4429,9 +4452,9 @@ function Start-Lauf([string]$modus, [bool]$nurVolllast = $false) {
     $aktive = @(0..($anzahl - 1))
     # Unter Volllast rechnen immer alle Einheiten, deshalb zählen dann auch alle zum Lauf.
     if (@($einst.kerne).Count -gt 0 -and -not $nurVolllast) { $aktive = @($einst.kerne | ForEach-Object { [int]$_ }) }
-    if ($nurVolllast -and [int]$einst.automatik.volllastMinuten -le 0) {
-        $einst.automatik.volllastMinuten = 10
-        [void]$hinweise.Add('In den Einstellungen ist die Volllastprüfung mit 0 min abgeschaltet; dieser Lauf rechnet 10 min.')
+    if ($nurVolllast -and (Get-VolllastMinuten $einst) -le 0) {
+        if ($einst.programm -eq 'codetest') { $einst.codetest.volllastMinuten = 60 } else { $einst.automatik.volllastMinuten = 10 }
+        [void]$hinweise.Add('In den Einstellungen ist die Volllastprüfung mit 0 min abgeschaltet; dieser Lauf rechnet ' + (Get-VolllastMinuten $einst) + ' min.')
     }
     # CoreStep, Prüfen: Nur übertaktete Einheiten brauchen die Prüfung. Maßstab ist der Originaltakt laut Intel, nicht der
     # Werkstakt (Takt beim Windows-Start), der eine Übertaktung im BIOS schon enthält.
@@ -4601,7 +4624,7 @@ function Start-Lauf([string]$modus, [bool]$nurVolllast = $false) {
         foreach ($e in @($Cpu.einheiten)) { $kernZahl += @($e.kerne).Count }
         $je = 'je Kern ein eigener y-cruncher.'
         if ($einst.programm -eq 'codetest') { $je = 'je Kern ein eigener Code-Test.' }
-        $text = 'Lauf gestartet: Volllastprüfung ohne Einzeltests, alle ' + $kernZahl + ' Kerne gleichzeitig mit ihrem aktuellen Takt, ' + [int]$einst.automatik.volllastMinuten + ' min, ' + $je
+        $text = 'Lauf gestartet: Volllastprüfung ohne Einzeltests, alle ' + $kernZahl + ' Kerne gleichzeitig mit ihrem aktuellen Takt, ' + (Get-VolllastMinuten $einst) + ' min, ' + $je
         if ([string]$einst.programm -eq 'prime95') { $text += ' Sie nutzt y-cruncher, weil sich nur so ein Fehler dem Kern zuordnen lässt.' }
         Write-Ereignis 'info' $text
     } else {
@@ -5119,12 +5142,12 @@ function Complete-Block {
 # Am Ende von Prüfen rechnen alle Kerne mit ihrem aktuellen Takt; ein Fehler wird gemeldet, gesetzt wird nichts.
 
 function Test-VolllastVorgesehen($lauf) {
-    return ($Cpu.intel -and @('ausloten', 'pruefen') -contains [string]$lauf.modus -and [int]$lauf.einstellungen.automatik.volllastMinuten -gt 0)
+    return ($Cpu.intel -and @('ausloten', 'pruefen') -contains [string]$lauf.modus -and (Get-VolllastMinuten $lauf.einstellungen) -gt 0)
 }
 
 function Enter-Volllast {
     $lauf = $Script:Lauf
-    $minuten = [int]$lauf.einstellungen.automatik.volllastMinuten
+    $minuten = Get-VolllastMinuten $lauf.einstellungen
     Update-Voraussetzungen -Erzwingen
     $codetest = ([string]$lauf.einstellungen.programm -eq 'codetest')
     if ($codetest -and -not $Script:Vor.codetest) {
@@ -5360,7 +5383,7 @@ function Step-Volllast {
     $lauf = $Script:Lauf
     $vv = $lauf.volllast
     if ($null -eq $vv) {
-        $vv = @{ durchgang = 0; minuten = [Math]::Max(1, [int]$lauf.einstellungen.automatik.volllastMinuten); takte = $null; ende = $false; bestanden = $false }
+        $vv = @{ durchgang = 0; minuten = [Math]::Max(1, (Get-VolllastMinuten $lauf.einstellungen)); takte = $null; ende = $false; bestanden = $false }
         $lauf.volllast = $vv
     }
     if ($vv.ende) { Complete-Lauf; return }

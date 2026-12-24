@@ -86,9 +86,15 @@ h2 { margin: 0 0 .5em; font-size: .82em; font-weight: 600; color: var(--blass); 
 .unter-ring { margin: 0; color: var(--blass); text-align: center; }
 
 .einheiten { min-width: 0; }
-.balkenfeld { --breite: clamp(12px, calc(55vw / var(--faktor, 16)), 68px); display: flex; align-items: flex-end; justify-content: center; flex-wrap: wrap; gap: 1em calc(var(--breite) * 1.1); padding-top: 1.8em; }
+/* Die Balken neigen sich um 14 Grad nach rechts. Den Überhang des letzten (tan 14° = 0,25 der Höhe) hält das Feld rechts frei. */
+.balkenfeld {
+  --hoehe: clamp(150px, 42vh, 640px); --ueberhang: calc(var(--hoehe) * .25);
+  --platz: min(55vw, calc((100vw - 3 * var(--abstand)) * .6 - var(--ueberhang)));
+  --breite: clamp(12px, calc(var(--platz) / var(--faktor, 16)), 68px);
+  display: flex; align-items: flex-end; justify-content: center; flex-wrap: wrap; gap: 1em calc(var(--breite) * 1.1); padding: 1.8em var(--ueberhang) 0 0;
+}
 .gruppe { display: flex; flex-direction: column; gap: .5em; }
-.gruppe-balken { display: flex; align-items: stretch; gap: calc(var(--breite) * .42); height: clamp(150px, 42vh, 640px); }
+.gruppe-balken { display: flex; align-items: stretch; gap: calc(var(--breite) * .42); height: var(--hoehe); }
 .gruppe-name { padding-top: .45em; border-top: 1px solid var(--linie); text-align: center; font-size: .82em; color: var(--gedaempft); }
 .saeule { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); justify-items: center; width: var(--breite); }
 .saeule .spur-feld { position: relative; width: 100%; height: 100%; }
@@ -154,12 +160,11 @@ h2 { margin: 0 0 .5em; font-size: .82em; font-weight: 600; color: var(--blass); 
   .ring { width: min(74vw, 44vh); }
   .zahl b { font-size: min(19vw, 12vh); }
   .zahl span { font-size: min(5vw, 3.4vh); }
-  .balkenfeld { --breite: clamp(10px, calc(88vw / var(--faktor, 16)), 44px); }
-  .gruppe-balken { height: clamp(140px, 30vh, 320px); }
+  .balkenfeld { --hoehe: clamp(140px, 30vh, 320px); --platz: min(88vw, calc(100vw - 2 * var(--abstand) - var(--ueberhang))); --breite: clamp(10px, calc(var(--platz) / var(--faktor, 16)), 44px); }
 }
 @media (min-width: 900px) and (orientation: landscape) and (max-height: 640px) {
   .ring { width: min(33vw, 46vh); }
-  .gruppe-balken { height: clamp(120px, 36vh, 640px); }
+  .balkenfeld { --hoehe: clamp(120px, 36vh, 640px); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>

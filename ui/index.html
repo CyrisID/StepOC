@@ -807,7 +807,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
 .ct-feld.mehr .ct-eingabe { border-color: rgba(25,245,253,.45); }
 .ct-feld.weniger .ct-eingabe { border-color: rgba(251,47,121,.55); }
 .ct-feld.geaendert .ct-eingabe { border-color: var(--schritt-rand); background: linear-gradient(var(--schritt-ton), var(--schritt-ton)), rgba(5,6,10,.55); }
-.ct-feld > small { font: 11px var(--mono); color: var(--blass); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-feld > small { font: 11px var(--mono); color: var(--blass); }
 .ct-feld.mehr > small { color: var(--ok-text); }
 .ct-feld.weniger > small { color: var(--fehler-text); }
 .versatz > span { font-size: 13.5px; color: var(--gedaempft); }
@@ -1499,7 +1499,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
           <div class="feld"><label for="e-programm">Prüfprogramm<small>Der Code-Test erzeugt Last wie beim Kompilieren und prüft jedes Ergebnis.</small></label><select id="e-programm" data-e="programm"><option value="ycruncher">y-cruncher</option><option value="prime95">Prime95</option><option value="codetest">Code-Test</option></select></div>
           <div class="feld"><label for="e-threads">Threads je Kern<small>1 Thread erreicht höhere Boost-Takte und findet Curve-Optimizer-Fehler eher.</small></label><select id="e-threads" data-e="threads"><option value="1">1</option><option value="2">2 (SMT)</option></select></div>
           <div class="feld"><label for="e-reihenfolge">Reihenfolge der Kerne</label><select id="e-reihenfolge" data-e="reihenfolge"><option value="alternierend">CCDs abwechselnd</option><option value="sequenziell">der Reihe nach</option><option value="zufaellig">zufällig</option></select></div>
-          <div class="feld"><label for="e-lzm">Laufzeit je Test<small>Automatisch: bei y-cruncher alle Tests einmal, bei Prime95 die Minuten unten.</small></label><select id="e-lzm" data-e="laufzeitModus"><option value="auto">automatisch</option><option value="minuten">feste Minuten</option></select></div>
+          <div class="feld"><label for="e-lzm">Laufzeit je Test<small>Automatisch: bei y-cruncher alle Tests einmal, bei Prime95 und Code-Test die Minuten unten.</small></label><select id="e-lzm" data-e="laufzeitModus"><option value="auto">automatisch</option><option value="minuten">feste Minuten</option></select></div>
           <div class="feld"><label for="e-lzmin">Minuten je Test</label><input id="e-lzmin" type="number" min="1" max="240" data-e="laufzeitMinuten"></div>
           <label class="haken"><input type="checkbox" data-e="lastwechsel.aktiv"><span>Lastwechsel<small>Hält das Prüfprogramm alle 1 bis 4 Sekunden für bis zu 1 Sekunde an. Der Kern springt dadurch ständig zwischen Leerlauf und vollem Takt, wie beim Kompilieren oder Installieren. So fallen auch Kerne auf, die Dauerlast bestehen, an Lastwechseln aber scheitern.</small></span></label>
           <div class="haken"><input type="checkbox" id="e-allekerne"><label for="e-allekerne">Alle Kerne prüfen<small>Ohne Haken nur die unten markierten.</small></label></div>
@@ -1524,6 +1524,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
         <fieldset>
           <legend class="titel"><span>Code-Test</span></legend>
           <p class="hinweis">Rechnet einige tausend verschiedene Funktionen mit Sprüngen und Tabellen wie ein Compiler, fordert immer wieder frischen Speicher an und prüft jedes Ergebnis auf das Bit genau.</p>
+          <div class="feld" id="f-ctvolllast" hidden><label for="e-ctvolllast">Minuten unter Volllast<small>So lange rechnen alle Kerne gleichzeitig, im Modus Volllast und am Ende von Ausloten und Prüfen. Möglich sind bis zu 1440 Minuten (24 Stunden). 0 schaltet die Prüfung bei Ausloten und Prüfen ab.</small></label><input id="e-ctvolllast" type="number" min="0" max="1440" data-e="codetest.volllastMinuten"></div>
           <label class="haken"><input type="checkbox" data-e="codetest.compiler"><span>Compiler mitprüfen<small id="codetestInfo"></small></span></label>
         </fieldset>
 
@@ -1538,7 +1539,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
           <div class="feld"><label for="e-abstand">Sicherheitsabstand<small>Wird zur gefundenen Grenze addiert, bevor die Endprüfung beginnt.</small></label><input id="e-abstand" type="number" min="0" max="10" data-e="automatik.sicherheitsabstand"></div>
           <div class="feld"><label for="e-andere">Andere Kerne während der Suche</label><select id="e-andere" data-e="automatik.andereKerne"><option value="start">auf ihrem Startwert</option><option value="null">auf 0</option><option value="stabil">auf ihrem zuletzt stabilen Wert</option></select></div>
           <div class="feld"><label for="e-valid">Fehlerfreie Zyklen zum Abschluss<small>Beim Ausloten die Endprüfung mit allen Werten gleichzeitig, beim Absichern die Zyklen ohne Fehler. 0 überspringt die Endprüfung.</small></label><input id="e-valid" type="number" min="0" max="20" data-e="automatik.validierungsZyklen"></div>
-          <div class="feld" id="f-volllast" hidden><label for="e-volllast">Volllastprüfung (Minuten)<small>Am Ende von Ausloten und Prüfen rechnen alle Kerne gleichzeitig, im Modus Volllast nur das. Fällt beim Ausloten ein Kern aus, wird er eine Stufe gesenkt und die Prüfung beginnt von vorn; beim Prüfen und im Modus Volllast meldet CoreStep den Fehler nur. 0 schaltet sie bei Ausloten und Prüfen ab.</small></label><input id="e-volllast" type="number" min="0" max="240" data-e="automatik.volllastMinuten"></div>
+          <div class="feld" id="f-volllast" hidden><label for="e-volllast">Volllastprüfung (Minuten)<small>Am Ende von Ausloten und Prüfen rechnen alle Kerne gleichzeitig, im Modus Volllast nur das. Fällt beim Ausloten ein Kern aus, wird er eine Stufe gesenkt und die Prüfung beginnt von vorn; beim Prüfen und im Modus Volllast meldet CoreStep den Fehler nur. 0 schaltet sie bei Ausloten und Prüfen ab. Der Code-Test hat in seinem Abschnitt eine eigene Zeit.</small></label><input id="e-volllast" type="number" min="0" max="240" data-e="automatik.volllastMinuten"></div>
           <label class="haken"><input type="checkbox" data-e="automatik.fehlerWiederholen"><span>Kern nach einem Fehler sofort erneut prüfen</span></label>
           <label class="haken"><input type="checkbox" data-e="automatik.endwerteAnwenden"><span>Endwerte nach Abschluss anwenden<small>Sonst werden die Ausgangswerte wiederhergestellt.</small></span></label>
         </fieldset>
@@ -2090,7 +2091,9 @@ function kennwerteText() {
   const ct = e.codetest && e.codetest.compiler && s.vor && s.vor.compiler ? ', mit Compiler ' + esc(s.vor.compilerName || '') : ', ohne Compiler';
   if (m === 'volllast') {
     const bin = e.ycruncher.binary === 'auto' ? 'Airi (auto)' : e.ycruncher.binary.replace(/^\d\d-\w+ ~ /, '');
-    const min = e.automatik.volllastMinuten > 0 ? e.automatik.volllastMinuten : 10;
+    // Der Code-Test hat eine eigene Zeit. Bei 0 rechnet der Modus Volllast trotzdem, dann mit der Vorgabe.
+    const ctest = e.programm === 'codetest', zeit = ctest ? e.codetest.volllastMinuten : e.automatik.volllastMinuten;
+    const min = zeit > 0 ? zeit : ctest ? 60 : 10;
     const kerne = einheiten().reduce((n, x) => n + (x.kerne || [0]).length, 0);
     if (e.programm === 'codetest') teile.push('<span><b>Code-Test</b>' + ct + ', ein Prozess je Kern' + (e.lastwechsel && e.lastwechsel.aktiv ? ', mit Lastwechseln' : '') + '</span>');
     else teile.push('<span><b>y-cruncher</b> ' + esc(bin) + ', ein Prozess je Kern mit ' + thr + '</span>');
@@ -4113,6 +4116,7 @@ function richteEinstellungenEin() {
   // Ergebnis ist der letzte bestandene Multiplikator; abgesichert wird über Endprüfung und Volllastprüfung.
   $('#e-abstand').closest('.feld').hidden = true;
   $('#f-volllast').hidden = false;
+  $('#f-ctvolllast').hidden = false;
   $('#e-andere option[value="null"]').textContent = 'auf dem Werkstakt';
   label('e-tgrenze', 'Temperaturgrenze (°C)<small>Erreicht die CPU während eines Tests diese Temperatur, pausiert CoreStep den Lauf. 0 schaltet die Grenze aus.</small>');
   const fortsetzen = $('input[data-e="fortsetzen.aktiv"]');
