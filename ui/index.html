@@ -1479,7 +1479,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
             <div id="fbBloecke"></div>
             <div id="fbHinweise"></div>
             <div class="fb-zeile"><div class="rt-chips" id="fbChips"></div><button type="button" class="knopf leise" data-fb="bootetnicht">Startet nicht? Als „bootet nicht“ eintragen</button></div>
-            <p class="hinweis" id="fbHinweisText">Beide Takte lassen sich nur im BIOS ändern. Nach jeder Änderung neu starten, die Werte hier eintragen und prüfen. Werkswerte: <span id="fbWerkText">NGU x26 (2,6&nbsp;GHz), D2D x21 (2,1&nbsp;GHz)</span>.</p>
+            <p class="hinweis" id="fbHinweisText">Beide Takte lassen sich nur im BIOS ändern. Nach jeder Änderung neu starten, <span id="fbSoGehts">die Werte hier eintragen und prüfen</span>. Werkswerte: <span id="fbWerkText">NGU x26 (2,6&nbsp;GHz), D2D x21 (2,1&nbsp;GHz)</span>.</p>
           </div>
           <div class="fb-lauf" id="fbLauf" hidden></div>
         </section>
@@ -1669,7 +1669,7 @@ const Z = {
   ycBinaries: '', speicher: null, speicherVersucht: false, speicherFehler: '',
   ramVersion: -1, ramLaeufe: [], ramVerlaufHtml: '', ramFormular: false, ramWahl: liesJson('ramwahl', { zyklen: 3, minuten: 30, anhalten: true }),
   taktGeaendert: false, aufschlagGeaendert: false, plGeaendert: false,
-  fabricVersion: -1, fabricEintraege: [], fabricBoot: '', fabricRamTakt: null, fabricGeladen: false, fabricWahl: liesJson('fabricwahl', null),
+  fabricVersion: -1, fabricEintraege: [], fabricBoot: '', fabricRamTakt: null, fabricBios: null, fabricGeladen: false, fabricWahl: liesJson('fabricwahl', null),
   fabricGesehen: lies('fabricgesehen', ''), fabricProtokoll: []
 };
 
@@ -3087,10 +3087,18 @@ function fbWahl() {
   };
 }
 function fbMerken(w) { Z.fabricWahl = w; merke('fabricwahl', JSON.stringify(w)); }
+// Aus dem BIOS gelesene Takte (nur mit dem PawnIO-Modul IntelArrowLakeFabricClocks) gehen jeder Eingabe vor.
+const fbGelesen = (name) => !!Z.fabricBios && Number.isInteger(Z.fabricBios[name]);
+function fbMitBios(w) {
+  const n = Object.assign({}, w);
+  for (const name of ['ngu', 'd2d']) if (fbGelesen(name)) n[name] = Z.fabricBios[name];
+  return n;
+}
 // Ohne gemerkte Eingabe stehen die Werte der letzten Messung im Formular, sonst die Werkswerte.
 function fbFormFuellen() {
   const w = fbWahl(), e = !Z.fabricWahl && Z.fabricEintraege.length ? Z.fabricEintraege[0].eingabe : null;
   if (e) Object.assign(w, { ngu: e.ngu, d2d: e.d2d, vccsa: e.vccsa != null ? fmtZahl(e.vccsa, 3) : '', vnnaon: e.vnnaon != null ? fmtZahl(e.vnnaon, 3) : '' });
+  Object.assign(w, fbMitBios(w));
   $('#fbNgu').value = w.ngu;
   $('#fbD2d').value = w.d2d;
   $('#fbVccsa').value = w.vccsa;
@@ -3163,19 +3171,22 @@ async function ladeFabricVerlauf() {
     Z.fabricEintraege = (r.eintraege || []).slice().reverse();
     Z.fabricBoot = r.boot || '';
     Z.fabricRamTakt = r.ramTakt || null;
-    if (!Z.fabricGeladen) { Z.fabricGeladen = true; fbFormFuellen(); }
+    const bios = r.bios || null, neu = JSON.stringify(bios) !== JSON.stringify(Z.fabricBios);
+    Z.fabricBios = bios;
+    if (!Z.fabricGeladen || neu) { Z.fabricGeladen = true; fbFormFuellen(); }
     zeichneFabric();
   } catch (e) { Z.fabricVersion = -1; /* bei der nächsten Abfrage erneut */ }
 }
 
 function fbFormAktualisieren(f) {
-  const w = fbAusFormular(), stufe = fbStufe(w.stufe);
-  $('#fbNguGhz').textContent = fbGhz(w.ngu);
-  $('#fbD2dGhz').textContent = fbGhz(w.d2d);
+  const w = fbAusFormular(), stufe = fbStufe(w.stufe), ist = fbMitBios(w);
+  const quelle = (name) => (fbGelesen(name) && ist[name] === w[name] ? ' laut BIOS' : '');
+  $('#fbNguGhz').textContent = fbGhz(w.ngu) + quelle('ngu');
+  $('#fbD2dGhz').textContent = fbGhz(w.d2d) + quelle('d2d');
   setzeHtml($('#fbStufen'), FB_STUFEN.map((x) => '<button type="button" data-fbstufe="' + x.id + '" aria-pressed="' + (x.id === stufe.id) + '"><span>' + x.name + '</span><small>' + x.zeit + '</small></button>').join(''));
   // Nach einem Absturz stehen dessen Werte noch im Formular: Warnung statt Beschreibung des Ablaufs.
   const letzte = Z.fabricEintraege[0];
-  const absturz = !!letzte && !!letzte.stabil && letzte.stabil.ergebnis === 'absturz' && fbGleich(w, letzte.eingabe);
+  const absturz = !!letzte && !!letzte.stabil && letzte.stabil.ergebnis === 'absturz' && fbGleich(ist, letzte.eingabe);
   let bloecke = '';
   if (stufe.zyklen && !absturz) {
     bloecke = '<div class="fb-box"><div class="fb-box-kopf"><b>Ein Zyklus, 15 Minuten, ' + stufe.wie + '</b><span>hält beim ersten Fehler an</span></div>' +
@@ -3193,11 +3204,14 @@ function fbFormAktualisieren(f) {
   if (f && f.status === 'stoerung') hinweise += '<div class="warnzeile">Die letzte Messung konnte nicht laufen: ' + esc(f.meldung) + '</div>';
   if (f && f.status === 'fertig' && f.stabil && f.stabil.ergebnis === 'stoerung') hinweise += '<div class="warnzeile">Der Stresstest konnte nicht laufen: ' + esc(f.stabil.meldung) + '</div>';
   const gemessen = Z.fabricEintraege.find((v) => v.ergebnis);
-  if (!absturz && gemessen && gemessen.boot && Z.fabricBoot && fbGleicherStart(gemessen.boot, Z.fabricBoot) && !fbGleich(w, gemessen.eingabe)) {
+  if (!absturz && gemessen && gemessen.boot && Z.fabricBoot && fbGleicherStart(gemessen.boot, Z.fabricBoot) && !fbGleich(ist, gemessen.eingabe)) {
     hinweise += '<div class="warnzeile warn">Seit der Messung mit ' + esc(fbEingabeText(gemessen.eingabe).join(', ')) + ' wurde nicht neu gestartet. Eine neue Einstellung im BIOS wirkt erst nach dem Neustart.</div>';
   }
+  if (Z.fabricBios && Z.fabricBios.fehler) hinweise += '<div class="warnzeile warn">' + esc(Z.fabricBios.fehler) + ' Bitte von Hand eintragen.</div>';
+  if (ist.ngu !== w.ngu || ist.d2d !== w.d2d) hinweise += '<div class="warnzeile warn">Gemessen wird mit den Werten aus dem BIOS: ' + esc(Z.fabricBios.text) + '. Andere Werte gelten nur für „bootet nicht“.</div>';
   setzeHtml($('#fbHinweise'), hinweise);
   $('#fbHinweise').hidden = !hinweise;
+  $('#fbSoGehts').textContent = fbGelesen('ngu') && fbGelesen('d2d') ? 'CoreStep liest die Werte dann selbst aus' : 'die Werte hier eintragen und prüfen';
   $('#fbHinweisText').hidden = absturz;
   const werk = fbWerk(), nb = (t) => t.replace(' ', '\u00a0');
   $('#fbWerkText').textContent = 'NGU x' + werk.ngu + ' (' + nb(fbGhz(werk.ngu)) + '), D2D x' + werk.d2d + ' (' + nb(fbGhz(werk.d2d)) + ')';
@@ -3430,8 +3444,9 @@ $('#fbMessung').addEventListener('click', async (e) => {
     const v = (x) => (x != null ? fmtZahl(x, 3) : '');
     daten = { ngu: f.eingabe.ngu, d2d: f.eingabe.d2d, vccsa: v(f.eingabe.vccsa), vnnaon: v(f.eingabe.vnnaon), stufe: f.stufe };
   } else {
-    const w = fbAusFormular();
+    const w = fbMitBios(fbAusFormular());
     fbMerken(w);
+    fbFormFuellen();
     daten = { ngu: w.ngu, d2d: w.d2d, vccsa: w.vccsa, vnnaon: w.vnnaon, stufe: w.stufe };
   }
   knopf.disabled = true;

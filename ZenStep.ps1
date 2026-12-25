@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.40'
+$Script:Version = '0.42'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -112,6 +112,7 @@ $Pfade.CodeQuelle  = Join-Path $Pfade.Werkzeuge 'codetest\kompilat.c'
 $Pfade.Gcc         = Join-Path $Pfade.Werkzeuge 'gcc\cc1.exe'
 $Pfade.IntelModul  = Join-Path $Pfade.Werkzeuge 'IntelMSR.bin'
 $Pfade.IntelMchbar = Join-Path $Pfade.Werkzeuge 'IntelMCHBAR.bin'
+$Pfade.IntelFabric = Join-Path $Pfade.Werkzeuge 'IntelArrowLakeFabricClocks.bin'
 $Pfade.IntelWerk   = Join-Path $Pfade.Daten 'intel-werk.json'
 $Pfade.MessungExe  = Join-Path $Pfade.Werkzeuge 'ZenStep-Speichermessung.exe'
 $Pfade.Fabric      = Join-Path $Pfade.Daten 'fabric.json'
@@ -1580,6 +1581,82 @@ public static class IntelSpeicher
     }
 }
 
+// ------------------------------------------------ Intel (CoreStep): NGU- und D2D-Takt, wie das BIOS sie gesetzt hat, über das
+// PawnIO-Modul IntelArrowLakeFabricClocks. Das Modul stellt der CPU nur zwei feste Abfragen und ändert keine Einstellung.
+public static class IntelFabric
+{
+    const uint IOCTL_LADEN = (0xA1B2u << 16) | (0x821u << 2);
+    const uint IOCTL_AUSFUEHREN = (0xA1B2u << 16) | (0x841u << 2);
+    // Diesen Mutex verlangt das Modul; HWiNFO hält ihn bei seinen Abfragen ebenfalls.
+    const string MUTEX = @"Global\Access_Intel_OS_Mailbox";
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+
+    // Bereich 0 = D2D, 1 = NGU. Das Modul liefert die Antwort der CPU und den Referenztakt in kHz. Ist die Schnittstelle
+    // belegt (170), zu langsam (121) oder meldet die CPU einen Fehler (1117), folgen weitere Versuche.
+    static string Abfragen(SafeFileHandle geraet, int bereich, out uint antwort, out uint referenz)
+    {
+        antwort = 0;
+        referenz = 0;
+        byte[] ein = new byte[40];
+        byte[] name = Encoding.ASCII.GetBytes("ioctl_fabric_clock");
+        Buffer.BlockCopy(name, 0, ein, 0, name.Length);
+        ein[32] = (byte)bereich;
+        byte[] aus = new byte[16];
+        for (int i = 1; ; i++)
+        {
+            int n;
+            if (DeviceIoControl(geraet, IOCTL_AUSFUEHREN, ein, ein.Length, aus, aus.Length, out n, IntPtr.Zero))
+            {
+                antwort = BitConverter.ToUInt32(aus, 0);
+                referenz = BitConverter.ToUInt32(aus, 8);
+                return "";
+            }
+            int fehler = Marshal.GetLastWin32Error();
+            if (i >= 10 || (fehler != 170 && fehler != 121 && fehler != 1117)) return new Win32Exception(fehler).Message;
+            Thread.Sleep(1);
+        }
+    }
+
+    // Lädt das Modul nur für die beiden Abfragen und gibt es danach wieder frei.
+    public static Dictionary<string, object> Lesen(string modulPfad)
+    {
+        using (SafeFileHandle geraet = CreateFileW(@"\\?\GLOBALROOT\Device\PawnIO", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+        {
+            if (geraet.IsInvalid)
+                throw new InvalidOperationException("Der PawnIO-Treiber ist nicht erreichbar: " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
+            byte[] modul = File.ReadAllBytes(modulPfad);
+            int n;
+            if (!DeviceIoControl(geraet, IOCTL_LADEN, modul, modul.Length, null, 0, out n, IntPtr.Zero))
+                throw new InvalidOperationException("Das PawnIO-Modul IntelArrowLakeFabricClocks ließ sich nicht laden (" + new Win32Exception(Marshal.GetLastWin32Error()).Message + "). PawnIO nimmt nur signierte Module an, eventuell ist auch PawnIO zu alt.");
+            using (Mutex mutex = new Mutex(false, MUTEX))
+            {
+                bool frei;
+                try { frei = mutex.WaitOne(1000); } catch (AbandonedMutexException) { frei = true; }
+                if (!frei) throw new InvalidOperationException("Ein anderes Programm belegt die Schnittstelle der CPU.");
+                try
+                {
+                    uint d2d, ngu, referenz, takt;
+                    Dictionary<string, object> w = new Dictionary<string, object>();
+                    w["D2dFehler"] = Abfragen(geraet, 0, out d2d, out referenz);
+                    w["NguFehler"] = Abfragen(geraet, 1, out ngu, out takt);
+                    w["D2dAntwort"] = (long)d2d;
+                    w["NguAntwort"] = (long)ngu;
+                    w["Referenz"] = (long)Math.Max(referenz, takt);
+                    return w;
+                }
+                finally
+                {
+                    mutex.ReleaseMutex();
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------ Lastwechsel: hält das Prüfprogramm in zufälligen Abständen kurz an.
 // Der geprüfte Kern wechselt dadurch ständig zwischen Leerlauf und vollem Takt, wie beim Kompilieren oder Installieren.
 // Ein eigener Faden sorgt für genaue Zeiten. Beim Beenden läuft das Programm in jedem Fall weiter.
@@ -1971,6 +2048,7 @@ function Write-LogStand {
             if ($Script:Intel.speicherintegritaet) { $vbs += ', Speicherintegrität an' }
             $teile += $vbs
             if ($Script:Intel.fehler) { $teile += [string]$Script:Intel.fehler } elseif ($Script:Intel.mailbox) { $teile += 'Mailbox erreichbar' }
+            if ($Script:FabricBios -and $Script:FabricBios.text) { $teile += ('laut BIOS ' + $Script:FabricBios.text) }
             $werk = $Script:Intel.werk
             if ($werk) {
                 $werkTakt = @($werk.takt)
@@ -3629,9 +3707,8 @@ function Get-SpeicherInfo {
     return @{ ok = $true; speicher = $speicher }
 }
 
-# CoreStep: Timings aus dem Speichercontroller, nur lesend über das PawnIO-Modul IntelMCHBAR. Die Registerlage gilt für
-# Arrow Lake auf dem Desktop (Core Ultra 200S und 200HX, Familie 6 Modell 198); andere Generationen bleiben außen vor.
-function Get-IntelSpeicher {
+# Modellnummer der Familie 6 laut Windows, -1 = nicht erkennbar. 198 ist Arrow Lake auf dem Desktop.
+function Get-CpuModell {
     if ($null -eq $Script:CpuModell) {
         $Script:CpuModell = -1
         try {
@@ -3639,7 +3716,13 @@ function Get-IntelSpeicher {
             if ($beschreibung -match 'Family\s+6\s+Model\s+(\d+)') { $Script:CpuModell = [int]$Matches[1] }
         } catch { }
     }
-    if ($Script:CpuModell -ne 198) { throw 'Die Timings liest CoreStep bisher nur bei Arrow Lake für den Desktop (Core Ultra 200S).' }
+    return $Script:CpuModell
+}
+
+# CoreStep: Timings aus dem Speichercontroller, nur lesend über das PawnIO-Modul IntelMCHBAR. Die Registerlage gilt für
+# Arrow Lake auf dem Desktop (Core Ultra 200S und 200HX, Familie 6 Modell 198); andere Generationen bleiben außen vor.
+function Get-IntelSpeicher {
+    if ((Get-CpuModell) -ne 198) { throw 'Die Timings liest CoreStep bisher nur bei Arrow Lake für den Desktop (Core Ultra 200S).' }
     if (-not $Script:NativeOk) { throw ('Die nativen Hilfen fehlen: ' + $Script:NativeFehler) }
     if (-not (Test-PawnIo)) { throw 'PawnIO ist nicht installiert. Unter „Einrichtung“ lässt er sich installieren.' }
     if (-not (Test-Path -LiteralPath $Pfade.IntelMchbar)) { throw 'IntelMCHBAR.bin fehlt im Ordner „werkzeuge“ des Programmordners.' }
@@ -6268,10 +6351,11 @@ function Get-RamTestVerlauf {
 
 # ============================================================== NGU und D2D
 
-# Den NGU- und den D2D-Takt stellt der Nutzer im BIOS ein und trägt die Werte hier ein. CoreStep misst danach Latenz
-# und Bandbreite des Speichers (ZenStep-Speichermessung.exe) und prüft auf Wunsch mit einem Stresstest: Zyklen aus
-# y-cruncher VT3, y-cruncher N63 und FFTv4 auf allen Kernen und dem RAM-Test mit Datenprüfung. Als instabil gelten
-# Rechenfehler, verfälschte Daten, WHEA-Meldungen und Abstürze; „bootet nicht“ trägt der Nutzer von Hand ein.
+# Den NGU- und den D2D-Takt stellt der Nutzer im BIOS ein. Kann CoreStep sie nicht auslesen (Update-FabricBios), trägt
+# er die Werte hier ein. CoreStep misst danach Latenz und Bandbreite des Speichers (ZenStep-Speichermessung.exe) und
+# prüft auf Wunsch mit einem Stresstest: Zyklen aus y-cruncher VT3, y-cruncher N63 und FFTv4 auf allen Kernen und dem
+# RAM-Test mit Datenprüfung. Als instabil gelten Rechenfehler, verfälschte Daten, WHEA-Meldungen und Abstürze;
+# „bootet nicht“ trägt der Nutzer von Hand ein.
 # Gesetzt wird dabei nichts.
 
 # Ein Zyklus dauert 15 Minuten. Schnell: ein Zyklus, gründlich: vier, lang: zwölf.
@@ -6331,6 +6415,55 @@ function Get-FabricEingabe($anfrage) {
     }
 }
 
+# NGU- und D2D-Takt, wie das BIOS sie gesetzt hat. Das PawnIO-Modul dafür gibt es noch nicht signiert (Vorschlag 155 im
+# Projekt namazso/PawnIO.Modules). Liegt es signiert als IntelArrowLakeFabricClocks.bin im Ordner „werkzeuge“, liest
+# CoreStep beide Takte beim Start und vor jeder Messung; ohne die Datei bleibt es bei der Eingabe von Hand.
+# D2D steht in Bit 6:0 der Antwort, NGU in Bit 15:8. Ein fester NGU-Wert gilt laut Intel unverändert (FSP, „NGU Ratio“).
+# 63 ist ein Platzhalter: NGU läuft dann dynamisch, und den Takt kann nur die Übertaktungs-Mailbox nennen (Befehl 0x10,
+# Domäne 7). Auf einem 270K Plus hat das Projekt Roch-CPU dort x21 gelesen, der Werkswert ist aber x30. Unter dem
+# Werkswert zählt die Mailbox deshalb nicht, und NGU bleibt offen: Der Werkswert wäre nur geraten.
+function Update-FabricBios {
+    if (-not $Cpu.intel -or -not (Test-Path -LiteralPath $Pfade.IntelFabric) -or (Get-CpuModell) -ne 198) { return }
+    $alt = $Script:FabricBios
+    $bios = @{ ngu = $null; d2d = $null; fehler = ''; text = '' }
+    $gelesen = @()
+    try {
+        if (-not $Script:NativeOk) { throw ('Die nativen Hilfen fehlen: ' + $Script:NativeFehler) }
+        if (-not (Test-PawnIo)) { throw 'PawnIO ist nicht installiert.' }
+        $w = ConvertTo-Tabelle ([IntelFabric]::Lesen($Pfade.IntelFabric))
+        $mailbox = 0
+        if ($Script:Intel.mailbox) {
+            $antwort = [IntelSteuerung]::Ausfuehren([int]$Cpu.einheiten[0].lps[0], 0x10, 7, 0, 0)
+            if ($antwort.Ok) { $mailbox = [int]($antwort.Daten -band 0xFF) }
+        }
+        Write-Log 'info' ('NGU und D2D gelesen: Antwort D2D 0x' + ([long]$w.D2dAntwort).ToString('X8') + ', NGU 0x' + ([long]$w.NguAntwort).ToString('X8') + ', Referenztakt ' + $w.Referenz + ' kHz, Mailbox x' + $mailbox + '.')
+        $offen = @()
+        $ngu = [int](([long]$w.NguAntwort -shr 8) -band 0xFF)
+        $werk = 26
+        if ($Script:Spez -and $null -ne $Script:Spez.ngu) { $werk = [int]$Script:Spez.ngu }
+        if ($ngu -eq 63 -and $mailbox -ge $werk) { $ngu = $mailbox }
+        if ($w.NguFehler) { $offen += ('NGU (' + $w.NguFehler + ')') }
+        elseif ($ngu -eq 63) { $offen += 'NGU (die CPU nennt keinen festen Wert)' }
+        elseif ($ngu -lt 4 -or $ngu -gt 85) { $offen += 'NGU (keine gültige Antwort der CPU)' }
+        else { $bios.ngu = $ngu; $gelesen += ('NGU x' + $ngu + ' (' + [Math]::Round($ngu * [double]$w.Referenz / 1000) + ' MHz)') }
+        $d2d = [int]([long]$w.D2dAntwort -band 0x7F)
+        if ($w.D2dFehler) { $offen += ('D2D (' + $w.D2dFehler + ')') }
+        elseif ($d2d -lt 15 -or $d2d -gt 40) { $offen += 'D2D (keine gültige Antwort der CPU)' }
+        else { $bios.d2d = $d2d; $gelesen += ('D2D x' + $d2d + ' (' + [Math]::Round($d2d * [double]$w.Referenz / 1000) + ' MHz)') }
+        if ($offen.Count -gt 0) { $bios.fehler = 'Nicht auslesbar: ' + ($offen -join ', ') + '.' }
+    } catch {
+        $bios.fehler = 'Das Auslesen ging nicht: ' + (Get-Grundmeldung $_)
+    }
+    $bios.text = $gelesen -join ', '
+    if ($alt -and $alt.text -eq $bios.text -and $alt.fehler -eq $bios.fehler) { return }
+    # Beide Takte ändern sich erst mit einem Neustart: Fehlt jetzt einer, der schon gelesen ist, gilt der frühere Stand weiter.
+    if ($alt -and (($null -ne $alt.ngu -and $null -eq $bios.ngu) -or ($null -ne $alt.d2d -and $null -eq $bios.d2d))) { Write-Log 'warnung' ('NGU und D2D: ' + $bios.fehler); return }
+    if ($bios.text) { Write-Ereignis 'info' ('NGU und D2D: Laut BIOS ' + $bios.text + '.') }
+    if ($bios.fehler) { Write-Ereignis 'warnung' ('NGU und D2D: ' + $bios.fehler) }
+    $Script:FabricBios = $bios
+    $Script:FabricVersion++
+}
+
 # Gemessen wird auf dem zweiten P-Kern; LP 0 bekommt die meisten Interrupts.
 function Get-FabricMessLp {
     $p = @($Cpu.einheiten | Where-Object { $null -ne $_ -and $_.art -eq 'P' })
@@ -6369,6 +6502,9 @@ function Start-FabricMessung($anfrage) {
     if ($Script:RamJob) { throw 'Während des RAM-Tests ist keine Messung möglich.' }
     if ($Script:KompProzess) { throw 'Die Komponenten werden gerade installiert.' }
     if (-not (Test-Path -LiteralPath $Pfade.MessungExe)) { throw 'ZenStep-Speichermessung.exe fehlt im Ordner „werkzeuge“ des Programmordners.' }
+    # Ausgelesene Takte gelten immer; aus dem Formular kommt nur, was CoreStep nicht lesen kann.
+    Update-FabricBios
+    if ($Script:FabricBios) { foreach ($takt in @('ngu', 'd2d')) { if ($null -ne $Script:FabricBios[$takt]) { $anfrage[$takt] = $Script:FabricBios[$takt] } } }
     $eingabe = Get-FabricEingabe $anfrage
     $stufe = Get-FabricStufe $anfrage.stufe
     if ($stufe.zyklen -gt 0) {
@@ -6834,7 +6970,7 @@ function Get-FabricVerlauf {
     $daten = Read-Json $Pfade.Fabric
     $eintraege = @()
     if ($daten -and $daten.eintraege) { $eintraege = @($daten.eintraege | Where-Object { $null -ne $_ }) }
-    return @{ eintraege = $eintraege; boot = (Get-BootZeit); ramTakt = (Get-RamTakt) }
+    return @{ eintraege = $eintraege; boot = (Get-BootZeit); ramTakt = (Get-RamTakt); bios = $Script:FabricBios }
 }
 
 function Remove-FabricEintrag([string]$id) {
@@ -6944,7 +7080,7 @@ function Update-KomponentenStatus {
     if ($Script:KompArt -eq 'komponenten') { Get-ApicZuordnung }
     if ($Script:KompStatus.status -eq 'fertig') {
         Write-Ereignis 'ok' ([string]$Script:KompStatus.text)
-        if ($Cpu.intel) { Update-IntelStatus } else { Update-CoCache }
+        if ($Cpu.intel) { Update-IntelStatus; Update-FabricBios } else { Update-CoCache }
     } else {
         $bereich = 'Komponenten: '
         if ($Script:KompArt -eq 'pawnio') { $bereich = 'PawnIO: ' }
@@ -7566,7 +7702,7 @@ function Invoke-Anfrage($kontext) {
             '/api/profile/loeschen'     { $null = Remove-Profil ([string]$daten.name) }
             '/api/profile/automatik'    { $null = Set-ProfilAutomatik ([string]$daten.name) }
             '/api/speicher'             { $ergebnis = Get-SpeicherInfo }
-            '/api/voraussetzungen'      { $null = Update-Voraussetzungen -Erzwingen; $null = Get-ApicZuordnung; if ($Cpu.intel) { $null = Get-VbsStatus; $null = Update-IntelStatus } else { $null = Update-CoCache } }
+            '/api/voraussetzungen'      { $null = Update-Voraussetzungen -Erzwingen; $null = Get-ApicZuordnung; if ($Cpu.intel) { $null = Get-VbsStatus; $null = Update-IntelStatus; $null = Update-FabricBios } else { $null = Update-CoCache } }
             '/api/takt/lesen'           { $null = Update-TaktCache; $null = Update-IntelKurven }
             '/api/takt/setzen'          { $null = Set-TaktManuell $daten.takt }
             '/api/aufschlag/setzen'     { $null = Set-Aufschlag $daten.mv }
@@ -7743,6 +7879,7 @@ $Script:FabricStress = $null
 $Script:FabricYcJob = $null
 $Script:FabricRamIntern = $false
 $Script:FabricVersion = 1
+$Script:FabricBios = $null
 $Script:LetzterHeartbeat = [DateTime]::Now
 $Script:NaechsteMessung = [DateTime]::Now
 $Script:NaechsteSmu = [DateTime]::Now
@@ -7787,6 +7924,7 @@ Update-Voraussetzungen -Erzwingen
 if ($Cpu.intel) {
     Get-VbsStatus
     if ($Script:Vor.pawnio -and $Script:Vor.intelModul) { Update-IntelStatus }
+    Update-FabricBios
 } elseif ($Script:Vor.smu) { Update-CoCache }
 Restore-LaufNachStart
 if ($Cpu.intel) {
