@@ -161,10 +161,12 @@ dort nichts.
    Konsolenfenster bleibt offen, solange du das Programm benutzt.
 
 3. **Die Seite Einrichtung öffnen.** Sie zeigt, was noch fehlt. *Von GitHub
-   laden* holt y-cruncher, Prime95 und APICID aus dem Paket von CoreCycler, bei
-   ZenStep auch ZenStates-Core. Liegt CoreCycler schon auf dem Rechner, gibst du
-   stattdessen dessen Ordner an. *Installieren* lädt den offiziellen Installer
-   von PawnIO, prüft seine Signatur und richtet den Treiber ein.
+   laden* holt y-cruncher und APICID aus dem Paket von CoreCycler, bei ZenStep
+   auch ZenStates-Core, dazu Prime95 direkt von mersenne.org. Liegt CoreCycler
+   schon auf dem Rechner, gibst du stattdessen dessen Ordner an. Im Paket aus den
+   Releases fehlt nur Prime95, dafür genügt der Knopf *Laden* in seiner Zeile.
+   *Installieren* lädt den offiziellen Installer von PawnIO, prüft seine Signatur
+   und richtet den Treiber ein.
 
    ![Die Seite Einrichtung beim ersten Start, hier ZenStep](docs/bilder/zenstep-einrichtung.webp)
 
@@ -208,9 +210,11 @@ zu AMD oder Intel. Ryzen und Core sind Marken ihrer Inhaber.
 Nicht im Repository, das Programm lädt sie bei der Einrichtung aus dem Paket von
 [CoreCycler](https://github.com/sp00n/CoreCycler):
 [y-cruncher](http://www.numberworld.org/y-cruncher/),
-[Prime95](https://www.mersenne.org/download/),
 [ZenStates-Core](https://github.com/irusanov/ZenStates-Core) (GPL-3.0) mit
-inpoutx64 sowie APICID. Dazu kommt der Treiber [PawnIO](https://pawnio.eu/).
+inpoutx64 sowie [APICID](https://github.com/sp00n/APICID) (MIT).
+[Prime95](https://www.mersenne.org/download/) kommt direkt vom Hersteller und
+liegt auch den Releases nicht bei, weil seine Lizenz keine Weitergabe vorsieht.
+Dazu kommt der Treiber [PawnIO](https://pawnio.eu/).
 
 Im Repository liegen:
 

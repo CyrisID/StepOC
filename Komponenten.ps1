@@ -1,8 +1,9 @@
 ﻿#Requires -Version 5.1
 <#
     Hilfsskript für ZenStep (läuft mit den Rechten von ZenStep, also als Administrator):
-    - Aufgabe Komponenten: lädt y-cruncher, Prime95, ZenStates-Core (mit inpoutx64.dll) und APICID
-      aus dem CoreCycler-Paket (GitHub) oder übernimmt sie aus einem vorhandenen CoreCycler-Ordner.
+    - Aufgabe Komponenten: lädt y-cruncher, ZenStates-Core (mit inpoutx64.dll) und APICID aus dem
+      CoreCycler-Paket (GitHub) und Prime95 vom Hersteller (GIMPS) oder übernimmt alles aus einem
+      vorhandenen CoreCycler-Ordner.
     - Aufgabe PawnIO: lädt den offiziellen PawnIO-Installer von GitHub, prüft die Signatur und installiert PawnIO.
     - Aufgabe InpOut: wartet, bis ZenStep beendet ist, und entfernt dann den Treiber inpoutx64,
       den ZenStates-Core mitgeladen hat (wie ZenTimings), sofern kein anderes Programm ihn nutzt.
@@ -31,6 +32,12 @@ $deutsch = [Globalization.CultureInfo]::GetCultureInfo('de-DE')
 $ersatzVersion = 'v0.11.0.3'
 $PawnIoUrl = 'https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe'
 $PawnIoSchluessel = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO'
+# Prime95 30.19 Build 20, Adresse und Prüfsumme (SHA-256) laut https://www.mersenne.org/download/
+$Prime95Adressen = @(
+    'https://download.mersenne.ca/gimps/v30/30.19/p95v3019b20.win64.zip'
+    'https://www.mersenne.org/download/software/v30/30.19/p95v3019b20.win64.zip'
+)
+$Prime95Pruefsumme = 'D9475F2FF3F4A6A701ABC49A86A66126CB48ABD10BDA6FA87039D98FA8756BCA'
 
 $Zuordnung = @(
     @{ teil = 'y-cruncher'; quelle = 'test_programs/y-cruncher/'; ziel = 'y-cruncher'; ordner = $true }
@@ -182,6 +189,31 @@ function Save-Einzeldateien([string]$tag) {
         [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($nach))
         Save-Download $url ($nach + '.neu') (Split-Path -Leaf $nach)
         Move-Item -LiteralPath ($nach + '.neu') -Destination $nach -Force
+    }
+}
+
+# Prime95 kommt vom Hersteller und liegt StepOC nicht bei: Die Lizenz von GIMPS erlaubt das Laden und Nutzen, eine
+# Weitergabe erwähnt sie nicht. Das Paket enthält die Dateien ohne Unterordner.
+function Save-Prime95 {
+    $zip = Join-Path $env:TEMP 'ZenStep-Prime95.zip'
+    try {
+        $fehler = 'keine Adresse'
+        foreach ($adresse in $Prime95Adressen) {
+            try {
+                Set-Status 'laeuft' 'Lade Prime95 …' 5
+                Save-Download $adresse $zip 'Prime95'
+                if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Prime95Pruefsumme) { throw 'Die Prüfsumme stimmt nicht.' }
+                $fehler = ''
+                break
+            } catch { $fehler = $_.Exception.Message }
+        }
+        if ($fehler) { throw ('Prime95 ließ sich nicht vom Hersteller laden: ' + $fehler) }
+        Set-Status 'laeuft' 'Entpacke Prime95 …' 70
+        $nach = Join-Path $Ziel 'p95'
+        if (Test-Path -LiteralPath $nach) { Remove-Item -LiteralPath $nach -Recurse -Force }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $nach)
+    } finally {
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -377,18 +409,30 @@ try {
         $herkunft = 'aus ' + $Quelle
     } else {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Set-Status 'laeuft' 'Ermittle die aktuelle CoreCycler-Version …' 2
-        $tag = Get-NeuesteVersion
-        if (-not $tag) { $tag = $ersatzVersion }
-        $nurDateien = ($Regeln.Count -gt 0 -and @($Regeln | Where-Object { $_.ordner }).Count -eq 0)
-        if ($Nur -and $nurDateien) {
-            Save-Einzeldateien $tag
-        } else {
-            $zip = Get-Paket $tag
-            Set-Status 'laeuft' 'Entpacke …' 65
-            Expand-Auswahl $zip
+        $herkunft = ''
+        if (-not $Nur -or $Nur -eq 'p95') {
+            # Klappt es beim Hersteller nicht, bleibt die Regel stehen, und Prime95 kommt aus dem CoreCycler-Paket.
+            try {
+                Save-Prime95
+                $Regeln = @($Regeln | Where-Object { $_.teil -ne 'p95' })
+                $herkunft = 'von mersenne.org'
+            } catch { Write-Host $_.Exception.Message }
         }
-        $herkunft = 'aus CoreCycler ' + $tag
+        if ($Regeln.Count -gt 0) {
+            Set-Status 'laeuft' 'Ermittle die aktuelle CoreCycler-Version …' 2
+            $tag = Get-NeuesteVersion
+            if (-not $tag) { $tag = $ersatzVersion }
+            $nurDateien = (@($Regeln | Where-Object { $_.ordner }).Count -eq 0)
+            if ($Nur -and $nurDateien) {
+                Save-Einzeldateien $tag
+            } else {
+                $zip = Get-Paket $tag
+                Set-Status 'laeuft' 'Entpacke …' 65
+                Expand-Auswahl $zip
+            }
+            if ($herkunft) { $herkunft = ', Prime95 ' + $herkunft }
+            $herkunft = 'aus CoreCycler ' + $tag + $herkunft
+        }
     }
     Get-ChildItem -LiteralPath $Ziel -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     # ryzen-smu-cli (braucht .NET 8) wird nicht mehr verwendet.

@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.42'
+$Script:Version = '0.43'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -3940,7 +3940,7 @@ function Start-Stresstest([int]$kern, $lpsVorgabe = $null) {
         Remove-Item -LiteralPath $job.logPfad -Force -ErrorAction SilentlyContinue
         $prozess = Start-CodeTest $lps ('kern' + $kern) $job.logPfad $einst
     } elseif ($einst.programm -eq 'prime95') {
-        if (-not (Test-Path -LiteralPath $Pfade.P95)) { throw 'Prime95 fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }
+        if (-not (Test-Path -LiteralPath $Pfade.P95)) { throw 'Prime95 fehlt. Unter „Einrichtung“ lässt es sich laden.' }
         $job.logPfad = Join-Path $Pfade.Arbeit 'prime95-ergebnisse.txt'
         Remove-Item -LiteralPath $job.logPfad -Force -ErrorAction SilentlyContinue
         Write-Prime95Konfig $einst $threads $job.logPfad
@@ -4503,7 +4503,7 @@ function Start-Lauf([string]$modus, [bool]$nurVolllast = $false) {
         $null = Get-YcExe ([string]$einst.ycruncher.binary) 'stress'
     } else {
         if ($einst.programm -eq 'ycruncher' -and -not $Script:Vor.yc) { throw 'y-cruncher fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }
-        if ($einst.programm -eq 'prime95' -and -not $Script:Vor.p95) { throw 'Prime95 fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }
+        if ($einst.programm -eq 'prime95' -and -not $Script:Vor.p95) { throw 'Prime95 fehlt. Unter „Einrichtung“ lässt es sich laden.' }
         if ($einst.programm -eq 'ycruncher') { $null = Get-YcExe ([string]$einst.ycruncher.binary) 'stress' }
     }
     $mitCo = ($modus -ne 'pruefen')
@@ -5774,7 +5774,7 @@ function Resume-Abbruch {
     Update-Voraussetzungen -Erzwingen
     $programm = [string]$lauf.einstellungen.programm
     if ($programm -eq 'ycruncher' -and -not $Script:Vor.yc) { throw 'y-cruncher fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }
-    if ($programm -eq 'prime95' -and -not $Script:Vor.p95) { throw 'Prime95 fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }
+    if ($programm -eq 'prime95' -and -not $Script:Vor.p95) { throw 'Prime95 fehlt. Unter „Einrichtung“ lässt es sich laden.' }
     if ($programm -eq 'codetest' -and -not $Script:Vor.codetest) { throw 'ZenStep-Code-Test.exe fehlt im Ordner „werkzeuge“ des Programmordners.' }
     if ($Cpu.intel) { Initialize-IntelZugriff }
     elseif (-not $Script:Vor.smu) { throw 'ZenStates-Core fehlt. Bitte unter „Einrichtung“ die Komponenten laden.' }

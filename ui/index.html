@@ -1603,7 +1603,7 @@ input::placeholder { color: var(--blass); opacity: 1; }
         <div class="spalte">
           <section class="tafel" aria-labelledby="kompTitel">
             <h2 class="titel"><span id="kompTitel">Komponenten</span></h2>
-            <p class="hinweis" id="kompHinweis">y-cruncher, Prime95, ZenStates-Core und APICID stammen aus dem CoreCycler-Paket auf GitHub. Liegt CoreCycler schon auf dem Rechner, kannst du stattdessen dessen Ordner angeben.</p>
+            <p class="hinweis" id="kompHinweis">y-cruncher, ZenStates-Core und APICID stammen aus dem CoreCycler-Paket auf GitHub, Prime95 kommt von mersenne.org. Liegt CoreCycler schon auf dem Rechner, kannst du stattdessen dessen Ordner angeben.</p>
             <div class="knoepfe"><button class="knopf primaer" id="kompLaden">Von GitHub laden</button></div>
             <div class="quellzeile"><input type="text" id="kompQuelle" placeholder="z. B. D:\Tools\CoreCycler" aria-label="CoreCycler-Ordner"><button class="knopf" id="kompOrdner">Aus Ordner übernehmen</button></div>
             <div class="lauf-test" id="kompFortschritt" hidden><span id="kompText"></span><div class="fortschritt-balken"><i id="kompBalken"></i></div></div>
@@ -4034,14 +4034,14 @@ function zeichneEinrichtung() {
     return [fehler + textFehlt, '<button class="knopf klein" data-aktion="komponente" data-teil="' + teil + '"' + (sperre ? ' disabled' : '') + '>Laden</button>'];
   };
   const [ycText, ycKnopf] = komponente('y-cruncher', v.yc, (v.ycBinaries || []).length + ' Varianten vorhanden', 'Fehlt. Kommt mit dem CoreCycler-Paket (rund 120 MB).');
-  const [p95Text, p95Knopf] = komponente('p95', v.p95, 'Vorhanden', 'Fehlt. Kommt mit dem CoreCycler-Paket (rund 120 MB).');
+  const [p95Text, p95Knopf] = komponente('p95', v.p95, 'Vorhanden', 'Optional. Kommt direkt vom Hersteller (<a href="https://www.mersenne.org/download/" target="_blank" rel="noopener">mersenne.org</a>, rund 9 MB).');
   const [zenText, zenKnopf] = komponente('zenstates', v.smu, 'Vorhanden', 'Fehlt.');
   const [apicText, apicKnopf] = komponente('apicid', v.apicid, 'Ordnet WHEA-Meldungen exakt einem Kern zu.', 'Optional. Ohne das Werkzeug wird die übliche Nummerierung angenommen.');
   let eintraege = [
     [true, 'Administratorrechte', 'Der Server läuft mit erhöhten Rechten.'],
     [v.pawnio, 'PawnIO-Treiber', pawnText, pawnKnopf],
     [v.yc, 'y-cruncher', ycText, ycKnopf],
-    [v.p95, 'Prime95', p95Text, p95Knopf],
+    [v.p95 ? true : null, 'Prime95', p95Text, p95Knopf],
     [v.smu, 'ZenStates-Core', zenText, zenKnopf],
     [v.apicid ? true : null, 'APICID', apicText, apicKnopf],
     [v.zaehler !== 'keine' ? true : null, 'Taktmessung', v.zaehler === 'pdh' ? 'Leistungsindikatoren von Windows' : v.zaehler === 'wmi' ? 'Über WMI' : 'Nicht verfügbar, die Taktanzeige bleibt leer.'],
@@ -4109,7 +4109,7 @@ function richteMarkeEin() {
   if (intel) {
     const modi = { pruefen: 'Testet jeden Kern mit dem aktuellen Takt und verändert nichts.', volllast: 'Lässt alle Kerne gleichzeitig mit dem aktuellen Takt rechnen, ohne Einzeltests, und verändert nichts.', absichern: 'Senkt den Takt einer Einheit nach einem Fehler um eine Stufe, bis alle Kerne bestehen.', ausloten: 'Hebt den Takt jeder Einheit nach einem bestandenen Test um eine Stufe an und sucht so ihre Grenze.' };
     for (const r of $$('#modi input')) r.parentElement.querySelector('span').textContent = modi[r.value];
-    $('#kompHinweis').textContent = 'y-cruncher, Prime95 und APICID stammen aus dem CoreCycler-Paket auf GitHub. Liegt CoreCycler schon auf dem Rechner, kannst du stattdessen dessen Ordner angeben.';
+    $('#kompHinweis').textContent = 'y-cruncher und APICID stammen aus dem CoreCycler-Paket auf GitHub, Prime95 kommt von mersenne.org. Liegt CoreCycler schon auf dem Rechner, kannst du stattdessen dessen Ordner angeben.';
     richteEinstellungenEin();
   }
   const aktiv = $('.schiene button[aria-selected="true"]');
@@ -4658,7 +4658,7 @@ function einrichtungIntel(s, v, kp, pawnKnopf, ycText, ycKnopf, p95Text, p95Knop
     [lesbar[0], 'Takt je Kern lesbar', lesbar[1]],
     [messung[0], 'Taktmessung', messung[1]],
     [v.yc, 'y-cruncher', ycText, ycKnopf],
-    [v.p95, 'Prime95', p95Text, p95Knopf],
+    [v.p95 ? true : null, 'Prime95', p95Text, p95Knopf],
     [v.apicid ? true : null, 'APICID', apicText, apicKnopf]
   ];
 }
