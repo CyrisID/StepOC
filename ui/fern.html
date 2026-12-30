@@ -244,7 +244,7 @@ function setze(sel, text) { const el = $(sel); if (el && el.textContent !== text
 
 function phaseText(l) {
   if (l.status === 'fertig') return 'abgeschlossen';
-  if (l.phase === 'volllast') return 'Volllastprüfung' + (l.durchgang > 1 ? ', Durchgang ' + l.durchgang : '');
+  if (l.phase === 'volllast') return 'Volllastprüfung' + (l.durchgang > 1 ? ', Durchgang ' + l.durchgang : '') + (l.abschnitt ? ', ' + l.abschnitt : '');
   const block = l.blockName ? ' der ' + l.blockName : '';
   if (l.modus === 'ausloten') {
     if (l.phase === 'suche') return 'Suche' + block;

@@ -23,12 +23,13 @@ jedes Kerns, bis seine Grenze gefunden ist.
 - **PBO-Grenzen:** PPT, TDC, EDC, Skalar und Boost-Grenze
 - **Die-Karte** mit den CCDs, dem 3D V-Cache und den bevorzugten Kernen
 - **Werte fürs BIOS:** das Ergebnis als Liste zum Übertragen
-- **Speicher:** Takt, Timings, Spannungen und Terminierung auf einer Seite
+- **Timings:** Takt, Latenzen, Spannungen und Terminierung des Speichers auf
+  einer Seite
 
 <table>
   <tr>
     <th width="50%">Curve Optimizer</th>
-    <th width="50%">Speicher</th>
+    <th width="50%">Timings</th>
   </tr>
   <tr>
     <td><img src="docs/bilder/curve-optimizer.webp" alt="Curve Optimizer, PBO-Grenzen und Profile"></td>
@@ -47,8 +48,9 @@ Multiplikator, bis die Grenze gefunden ist. Ausgelegt ist es auf Core Ultra 200S
 - **Takt je Kern:** P-Kerne einzeln, E-Kerne je Gruppe zu vier Kernen. Geprüft
   wird trotzdem jeder E-Kern für sich.
 - **Erst die P-Kerne, dann die E-Gruppen.** Zum Schluss rechnen alle Kerne
-  gleichzeitig. Fällt dabei ein Kern aus, senkt CoreStep ihn um eine Stufe und
-  beginnt die Prüfung von vorn.
+  gleichzeitig, zuerst y-cruncher VT3 mit großem Speicher, danach die gewählten
+  Tests. Fällt dabei ein Kern aus, senkt CoreStep ihn um eine Stufe und beginnt
+  die Prüfung von vorn.
 - **Volllast** auch als eigener Modus: Alle Kerne rechnen gleichzeitig mit dem
   aktuellen Takt.
 - **Spannung nur anheben:** ein Aufschlag bis +50 mV für alle Kerne gemeinsam,
@@ -58,6 +60,8 @@ Multiplikator, bis die Grenze gefunden ist. Ausgelegt ist es auf Core Ultra 200S
 - **NGU und D2D:** Beide Takte lassen sich nur im BIOS ändern. CoreStep misst,
   was eine Einstellung bei Latenz und Durchsatz des Speichers bringt, prüft sie
   mit einem Stresstest und stellt die Messungen nebeneinander.
+- **Timings:** Takt, Latenzen, Refresh, Turnarounds und Laufzeiten (RTL) aus dem
+  Speichercontroller, dazu die eingebauten Module
 - **Werte fürs BIOS:** die gefundenen Multiplikatoren je Kern und je E-Gruppe
 
 Die Seite Einrichtung zeigt, was CoreStep erkannt hat und was der Prozessor
@@ -94,8 +98,12 @@ zulässt:
   Lauf nach der Anmeldung weiter, der abgestürzte Kern gilt als fehlgeschlagen.
 - **Benchmark** mit y-cruncher, je Kern oder mit allen Kernen, samt Vergleich
   zweier Läufe
+- **Dunkel oder Silber:** Die Farbe der Oberfläche lässt sich in den
+  Einstellungen umschalten.
 - **RAM-Test** mit eigenem Prüfprogramm und einem Profil für DDR5, aufgebaut auf
   anta777 Extreme und DDR5 Ryzen3D
+- **Diagnose (Beta):** sagt nach einem Fehler oder Absturz, woran es liegt, mehr
+  dazu [weiter unten](#diagnose-beta)
 - **Fernanzeige:** den Fortschritt am Fernseher oder Handy im Heimnetz ansehen
 - **Protokoll** als Textdatei im Ordner `daten\protokolle`, je Tag eine
 
@@ -109,6 +117,46 @@ zulässt:
     <td><img src="docs/bilder/ram-test.webp" alt="Laufender RAM-Test"></td>
   </tr>
 </table>
+
+In Silber sieht die Oberfläche so aus:
+
+![Der Prüfstand von CoreStep in Silber](docs/bilder/silber.webp)
+
+## Diagnose (Beta)
+
+Schlägt ein Lauf fehl oder stürzt der PC dabei ab, sagt die Diagnose, woran es
+liegt: an einem Kern, an der gemeinsamen Versorgung, am L3-Cache, an Hitze oder
+doch am Weg zum RAM. Dazu nennt sie der Reihe nach, was sich ändern lässt.
+
+- **Spuren im Prozessor:** Sie liest auch, was der Prozessor selbst festhält:
+  Fehlerregister, Intels CrashLog und bei AMD den Neustartgrund.
+- **Zwei eigene Messungen** zählen Fehler: die eine in acht Teilen jedes Kerns,
+  die andere auf dem Weg zwischen Kern und Speicherzelle.
+- **Der Riegel zum Fehler:** Bei Core Ultra 200S nennt CoreStep auch den Riegel.
+  Dafür braucht dein Windows-Konto einmal das Recht *Sperren von Seiten im
+  Speicher*. Gelingt die Zuordnung auf deinem Rechner nicht, bleibt der Riegel
+  weg.
+- **Gegenprobe:** Nach einer Änderung zeigt sie, ob die Fehler wirklich seltener
+  wurden oder ob der Unterschied Zufall sein kann.
+- **Normale Läufe vergleichen:** Jeder Lauf merkt sich, wie lange er mit welcher
+  Einstellung ohne Fehler lief. So lassen sich zwei Einstellungen ohne eigene
+  Messung vergleichen.
+- **Reserve suchen:** Für Fehler, die nur alle paar Stunden kommen, sucht ein
+  geführter Ablauf die Spannung mit der kleinsten Reserve.
+
+<table>
+  <tr>
+    <th width="50%">Kernmessung</th>
+    <th width="50%">Weg der Daten</th>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/diagnose-kerne.webp" alt="Fehler in acht Teilen jedes Kerns mit Befund"></td>
+    <td><img src="docs/bilder/diagnose-speicher.webp" alt="Weg der Daten vom Kern zum Speicher mit Befund"></td>
+  </tr>
+</table>
+
+Beta heißt: Der Befund ist ein Verdacht aus dem Muster der Fehler. Erst die
+Gegenprobe bestätigt ihn.
 
 ## So läuft das Ausloten
 
@@ -175,10 +223,10 @@ dort nichts.
 
 ## Aktualisieren
 
-Das Programm auf der Seite Einrichtung mit *Server beenden* schließen und die
-neue Fassung über die alte entpacken. Die Ordner `daten` (Einstellungen,
-Profile, Läufe, Protokolle) und `komponenten` (die geladenen Prüfprogramme)
-bleiben dabei erhalten.
+Das Programm mit dem Ausschalter oben rechts beenden und die neue Fassung über
+die alte entpacken. Bis 0.50.4 heißt der Knopf *Server beenden* und steht auf der
+Seite Einrichtung. Die Ordner `daten` (Einstellungen, Profile, Läufe, Protokolle)
+und `komponenten` (die geladenen Prüfprogramme) bleiben dabei erhalten.
 
 ## Wenn etwas nicht geht
 
@@ -189,7 +237,8 @@ bleiben dabei erhalten.
   bei jedem Punkt, was fehlt. Meist ist es PawnIO oder ZenStates-Core.
 - **CoreStep meldet, die Übertaktungs-Mailbox antworte nicht:** Meist ist im
   BIOS Intel 200S Boost an, er sperrt die Mailbox. Mit VBS muss außerdem die
-  Undervolt Protection eingeschaltet sein.
+  Undervolt Protection eingeschaltet sein. Den Takt je Kern misst CoreStep dann
+  selbst. Prüfen und Volllast gehen weiter, einstellen lässt er sich nicht.
 - **Alles andere:** Das Protokoll in `daten\protokolle` hält fest, was passiert
   ist.
 
@@ -225,8 +274,11 @@ Im Repository liegen:
   und Quelltext stehen in [`werkzeuge/gcc/LIZENZ.txt`](werkzeuge/gcc/LIZENZ.txt).
 - die Schriften Archivo und JetBrains Mono (SIL Open Font License 1.1)
 
-Code-Test, RAM-Test und Speichermessung im Ordner `werkzeuge` sind aus den
-Quelltexten im Ordner `quelle` gebaut.
+Code-Test, RAM-Test, Speichermessung, Diagnose und Kernmessung im Ordner
+`werkzeuge` sind aus den Quelltexten im Ordner `quelle` gebaut. Wie sich Intels
+CrashLog lesen lässt, steht in den Tabellen von
+[intel/crashlog](https://github.com/intel/crashlog) (MIT, der Wortlaut liegt in
+`werkzeuge/CrashLog-Lizenz.txt`).
 
 ## Lizenz
 
