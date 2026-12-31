@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.50.5'
+$Script:Version = '0.51.6'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -37,6 +37,13 @@ if (-not $istAdmin) {
     exit
 }
 
+$Script:Basis = $PSScriptRoot
+# Einstellungen, Verlauf und Protokolle liegen außerhalb des Programmordners und bleiben damit da, egal wohin eine neue Version
+# entpackt wird. Bis v0.51 lagen sie im Programmordner unter „daten“. Steht dort eine Datei „hier.txt“, bleibt es dabei.
+$Script:AltDaten = Join-Path $Basis 'daten'
+$Script:NeuDaten = [Environment]::GetFolderPath('CommonApplicationData') + '\StepOC'
+$Script:DatenBleiben = Test-Path -LiteralPath (Join-Path $AltDaten 'hier.txt')
+
 if ($ProfilAnwenden) {
     # Profil nach der Anmeldung: nur, wenn ZenStep nicht schon läuft. Die eigene Sperre lässt einen
     # gleichzeitig startenden Server warten, bis das Profil gesetzt ist.
@@ -56,7 +63,9 @@ if ($ProfilAnwenden) {
     try { $hatMutex = $Script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $hatMutex = $true }
     if (-not $hatMutex) {
         $vorhandenerPort = 8495
-        try { $vorhandenerPort = [int]((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'daten\server.json') -Raw | ConvertFrom-Json).port) } catch { }
+        $orte = @($NeuDaten, $AltDaten)
+        if ($DatenBleiben) { $orte = @($AltDaten) }
+        foreach ($ort in $orte) { try { $vorhandenerPort = [int]((Get-Content -LiteralPath (Join-Path $ort 'server.json') -Raw | ConvertFrom-Json).port); break } catch { } }
         Write-Host 'ZenStep läuft bereits, die Oberfläche wird geöffnet.' -ForegroundColor Yellow
         if (-not $KeinBrowser) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('http://127.0.0.1:' + $vorhandenerPort + '/start') }
         Start-Sleep -Seconds 2
@@ -74,12 +83,45 @@ if ($ProfilAnwenden) {
 
 # ============================================================== Pfade
 
-$Script:Basis = $PSScriptRoot
 $Script:Pfade = @{}
 $Pfade.Ui          = Join-Path $Basis 'ui\index.html'
 $Pfade.FernUi      = Join-Path $Basis 'ui\fern.html'
 $Pfade.Schriften   = Join-Path $Basis 'ui\fonts'
-$Pfade.Daten       = Join-Path $Basis 'daten'
+
+# Legt den Datenordner an. Schreiben dürfen dort nur Administratoren und Windows selbst, lesen alle. StepOC läuft mit
+# Administratorrechten und lädt aus dem Arbeitsordner auch Programmteile: Dort darf niemand ohne diese Rechte etwas ablegen.
+function Initialize-DatenOrt([string]$ort) {
+    $konten = @(foreach ($sid in @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545')) { New-Object System.Security.Principal.SecurityIdentifier($sid) })
+    $soll = New-Object System.Security.AccessControl.DirectorySecurity
+    $soll.SetOwner($konten[1])
+    $soll.SetAccessRuleProtection($true, $false)
+    for ($i = 0; $i -lt 3; $i++) {
+        $recht = 'FullControl'
+        if ($i -eq 2) { $recht = 'ReadAndExecute' }
+        $soll.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($konten[$i], $recht, 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    if (-not [System.IO.Directory]::Exists($ort)) { [void][System.IO.Directory]::CreateDirectory($ort, $soll); return }
+    if (([System.IO.File]::GetAttributes($ort) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Er ist nur eine Verknüpfung auf einen anderen Ordner.' }
+    $erlaubt = @($konten[0].Value, $konten[1].Value)
+    $ist = [System.IO.Directory]::GetAccessControl($ort)
+    $offen = (-not $ist.AreAccessRulesProtected -or $erlaubt -notcontains $ist.GetOwner([System.Security.Principal.SecurityIdentifier]).Value)
+    foreach ($r in $ist.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        # 0x1200A9: lesen und ausführen
+        if ([string]$r.AccessControlType -eq 'Allow' -and $erlaubt -notcontains $r.IdentityReference.Value -and ([int]$r.FileSystemRights -band (-bnot 0x1200A9)) -ne 0) { $offen = $true }
+    }
+    if (-not $offen) { return }
+    [System.IO.Directory]::SetAccessControl($ort, $soll)
+    # Bis eben konnte auch jemand ohne Administratorrechte hineinschreiben. Aus dem alten Arbeitsordner wird deshalb nichts geladen.
+    $arbeit = Join-Path $ort 'arbeit'
+    if ([System.IO.Directory]::Exists($arbeit)) { [System.IO.Directory]::Move($arbeit, $arbeit + '-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss')) }
+}
+
+$Script:DatenHinweis = ''
+$Pfade.Daten       = $AltDaten
+if (-not $DatenBleiben) {
+    try { Initialize-DatenOrt $NeuDaten; $Pfade.Daten = $NeuDaten }
+    catch { $Script:DatenHinweis = 'Der Ordner ' + $NeuDaten + ' lässt sich nicht nutzen: ' + $_.Exception.GetBaseException().Message + ' Einstellungen, Verlauf und Protokolle liegen deshalb im Programmordner.' }
+}
 $Pfade.Arbeit      = Join-Path $Pfade.Daten 'arbeit'
 $Pfade.Protokolle  = Join-Path $Pfade.Daten 'protokolle'
 $Pfade.Einst       = Join-Path $Pfade.Daten 'einstellungen.json'
@@ -113,8 +155,11 @@ $Pfade.Gcc         = Join-Path $Pfade.Werkzeuge 'gcc\cc1.exe'
 $Pfade.IntelModul  = Join-Path $Pfade.Werkzeuge 'IntelMSR.bin'
 $Pfade.IntelMchbar = Join-Path $Pfade.Werkzeuge 'IntelMCHBAR.bin'
 $Pfade.IntelFabric = Join-Path $Pfade.Werkzeuge 'IntelArrowLakeFabricClocks.bin'
+$Pfade.SmbusModul  = Join-Path $Pfade.Werkzeuge 'SmbusI801.bin'
+$Pfade.LpcModul    = Join-Path $Pfade.Werkzeuge 'LpcIO.bin'
 $Pfade.IntelWerk   = Join-Path $Pfade.Daten 'intel-werk.json'
 $Pfade.IntelHoechst = Join-Path $Pfade.Daten 'intel-hoechsttakt.json'
+$Pfade.IntelRegler = Join-Path $Pfade.Daten 'intel-spannung.json'
 $Pfade.MessungExe  = Join-Path $Pfade.Werkzeuge 'ZenStep-Speichermessung.exe'
 $Pfade.Fabric      = Join-Path $Pfade.Daten 'fabric.json'
 $Pfade.FabricLauf  = Join-Path $Pfade.Daten 'fabric-lauf.json'
@@ -129,6 +174,7 @@ $Pfade.Neustart    = Join-Path $Pfade.Daten 'neustart.json'
 $Pfade.Laufbuch    = Join-Path $Pfade.Daten 'laufbuch.json'
 $Pfade.LaufbuchOffen = Join-Path $Pfade.Daten 'laufbuch-offen.json'
 $Pfade.Reserve     = Join-Path $Pfade.Daten 'reserve.json'
+$Pfade.Herkunft    = Join-Path $Pfade.Daten 'herkunft.json'
 
 foreach ($ordner in @($Pfade.Daten, $Pfade.Arbeit, $Pfade.Protokolle)) {
     if (-not (Test-Path -LiteralPath $ordner)) { New-Item -ItemType Directory -Path $ordner -Force | Out-Null }
@@ -146,6 +192,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Globalization;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -1826,6 +1875,30 @@ public static class IntelSpeicher
         }
     }
 
+    // VccDDQ, VccCLK und VccIOG erzeugt der Prozessor selbst. Hier steht, worauf seine Regler gerade eingestellt sind, in mV. Intel beschreibt
+    // die drei Stellen nicht, sie stammen aus einer ungeprüften Angabe vom 31.12.2026. Deshalb zählen sie nur, wenn sie zu festen Werten im
+    // BIOS passen (Update-ProzessorVolt). Gelesen wird wie bei den Timings, geändert nichts.
+    public static Dictionary<string, object> Regler()
+    {
+        lock (sperre)
+        {
+            if (geraet == null) throw new InvalidOperationException("Das PawnIO-Modul IntelMCHBAR ist nicht geladen.");
+            return ReglerAuswerten(Lesen("ioctl_read_dword", 0x4910), Lesen("ioctl_read_dword", 0x4920), Lesen("ioctl_read_dword", 0x4900));
+        }
+    }
+
+    // Bit 8:0 zählt Stufen von 2,5907 mV ab der ersten, ein weiteres Bit macht daraus das Anderthalbfache: Bit 10, bei VccCLK Bit 9. In zwei
+    // Logs von HWiNFO (21. und 30.12.2026) liegen alle Werte der drei auf diesen Stufen, dort sind es 3,886 mV.
+    public static Dictionary<string, object> ReglerAuswerten(ulong ddq, ulong clk, ulong iog)
+    {
+        Dictionary<string, object> t = new Dictionary<string, object>();
+        t["vccddq"] = (Bits(ddq, 8, 0) + 1) * 2.5907 * (Bits(ddq, 10, 10) == 1 ? 1.5 : 1.0);
+        t["vccclk"] = (Bits(clk, 8, 0) + 1) * 2.5907 * (Bits(clk, 9, 9) == 1 ? 1.5 : 1.0);
+        t["vcciog"] = (Bits(iog, 8, 0) + 1) * 2.5907 * (Bits(iog, 10, 10) == 1 ? 1.5 : 1.0);
+        t["Roh"] = "4900=" + (iog & 0xFFFFFFFFUL).ToString("X8") + " 4910=" + (ddq & 0xFFFFFFFFUL).ToString("X8") + " 4920=" + (clk & 0xFFFFFFFFUL).ToString("X8");
+        return t;
+    }
+
     // Was das Board beim RAM-Training gefunden hat, nur lesend und nur soweit es im Speichercontroller steht. Vier Kanäle, zwei
     // je Controller: die RTL (ab +0x20, wie lange Lesedaten unterwegs sind, 0x19 heißt leerer Platz) und die Einstellungen der
     // RAM-Chips samt antrainierter Pegel (+0x200 bis +0x3EC). „roh“: je Register acht Zeichen. „fluechtig“: Nummern der Register,
@@ -2063,6 +2136,460 @@ public static class IntelSpeicher
         t["Faktor"] = f;
         t["Roh"] = "E000=" + pre.ToString("X16") + " E070=" + cas.ToString("X8") + " E088=" + gs.ToString("X16") + " E138=" + act.ToString("X16") + " E4A0=" + rftp.ToString("X16");
         return t;
+    }
+}
+
+// ------------------------------------------------ Intel (CoreStep): Spannungen rund um den RAM, mit zwei weiteren signierten Modulen
+// von PawnIO. SmbusI801 liest die Spannungsregler auf den DDR5-Riegeln: Dort stehen DRAM VDD und VDDQ so, wie das BIOS sie eingestellt
+// hat (JESD300-5 und JESD301-2). LpcIO liest den Sensorchip auf dem Board, der weitere Spannungen misst (Nuvoton, Kennungen und Register
+// laut Linux-Treiber nct6775). Geschrieben wird nur, welches Register als Nächstes dran ist, keine Spannung und keine Einstellung.
+public static class IntelSpannung
+{
+    const uint IOCTL_LADEN = (0xA1B2u << 16) | (0x821u << 2);
+    const uint IOCTL_AUSFUEHREN = (0xA1B2u << 16) | (0x841u << 2);
+    const int BUS = 0, BOARD = 1;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
+
+    static readonly object sperre = new object();
+    static readonly SafeFileHandle[] geraete = new SafeFileHandle[2];
+    static int basis;    // Port, an dem der Sensorchip seine Messwerte ausgibt
+
+    static void Laden(int modul, string pfad)
+    {
+        if (geraete[modul] != null) return;
+        SafeFileHandle neu = CreateFileW(@"\\?\GLOBALROOT\Device\PawnIO", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (neu.IsInvalid) throw new InvalidOperationException("Der PawnIO-Treiber ist nicht erreichbar: " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
+        byte[] inhalt = File.ReadAllBytes(pfad);
+        int n;
+        if (!DeviceIoControl(neu, IOCTL_LADEN, inhalt, inhalt.Length, null, 0, out n, IntPtr.Zero))
+        {
+            string grund = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+            neu.Dispose();
+            throw new InvalidOperationException("Das PawnIO-Modul " + Path.GetFileNameWithoutExtension(pfad) + " ließ sich nicht laden (" + grund + ").");
+        }
+        geraete[modul] = neu;
+    }
+
+    public static void Freigeben()
+    {
+        lock (sperre)
+        {
+            for (int i = 0; i < geraete.Length; i++) { if (geraete[i] != null) geraete[i].Dispose(); geraete[i] = null; }
+            basis = 0;
+        }
+    }
+
+    // Rückgabe: 0 oder der Fehler von Windows
+    static int Zugriff(int modul, string name, ulong[] ein, ulong[] aus)
+    {
+        byte[] puffer = new byte[32 + ein.Length * 8];
+        byte[] text = Encoding.ASCII.GetBytes(name);
+        Buffer.BlockCopy(text, 0, puffer, 0, Math.Min(31, text.Length));
+        Buffer.BlockCopy(ein, 0, puffer, 32, ein.Length * 8);
+        byte[] antwort = new byte[aus.Length * 8];
+        int n;
+        if (!DeviceIoControl(geraete[modul], IOCTL_AUSFUEHREN, puffer, puffer.Length, antwort, antwort.Length, out n, IntPtr.Zero))
+        {
+            int fehler = Marshal.GetLastWin32Error();
+            return fehler != 0 ? fehler : 31;
+        }
+        Buffer.BlockCopy(antwort, 0, aus, 0, antwort.Length);
+        return 0;
+    }
+
+    static ulong[] Aufruf(int modul, string name, int antworten, params ulong[] ein)
+    {
+        ulong[] aus = new ulong[antworten];
+        int f = Zugriff(modul, name, ein, aus);
+        if (f != 0) throw new InvalidOperationException(name + ": " + new Win32Exception(f).Message);
+        return aus;
+    }
+
+    // Diese Sperren benutzen auch HWiNFO, LibreHardwareMonitor und CPU-Z, damit niemand in den Zugriff eines anderen gerät. null: gerade
+    // belegt. Sie sind für alle offen, sonst käme ein Programm ohne Administratorrechte nicht mehr heran, solange StepOC läuft.
+    static Mutex Sperren(string name, int ms)
+    {
+        Mutex m;
+        try
+        {
+            MutexSecurity offen = new MutexSecurity();
+            offen.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null), MutexRights.FullControl, AccessControlType.Allow));
+            bool neu;
+            m = new Mutex(false, @"Global\" + name, out neu, offen);
+        }
+        catch (UnauthorizedAccessException) { m = Mutex.OpenExisting(@"Global\" + name, MutexRights.Synchronize | MutexRights.Modify); }
+        bool da = false;
+        try { da = m.WaitOne(ms); }
+        catch (AbandonedMutexException) { da = true; }
+        if (da) return m;
+        m.Close();
+        return null;
+    }
+
+    static void Loslassen(Mutex m)
+    {
+        try { m.ReleaseMutex(); } finally { m.Close(); }
+    }
+
+    // ------------------------------------------------ RAM-Riegel: Hub an 0x50 + Platz, Spannungsregler an 0x48 + Platz
+
+    static bool Lesen(int adresse, int register, out int wert)
+    {
+        wert = 0;
+        for (int versuch = 0; versuch < 3; versuch++)
+        {
+            // Lesen (1) eines Bytes (2)
+            ulong[] aus = new ulong[5];
+            if (Zugriff(BUS, "ioctl_smbus_xfer", new ulong[] { (ulong)adresse, 1, (ulong)register, 2, 0, 0, 0, 0, 0 }, aus) == 0) { wert = (int)(aus[0] & 0xFF); return true; }
+            Thread.Sleep(2);
+        }
+        return false;
+    }
+
+    // Stufen zu 5 mV ab 800 mV, bis 1435 mV in Bit 7:1. Regler für Übertakter haben darüber einen zweiten Bereich, dort zählt das ganze
+    // Byte. Welcher gilt, ist nur bei Richtek bekannt (R2B, Bit 5:4: 11 der hohe, 00 der normale, laut ZenStates-Core).
+    static int Millivolt(int wert, bool hoch) { return 800 + (hoch ? wert : wert >> 1) * 5; }
+
+    // VDD und VDDQ je Riegel in mV, wie eingestellt. „grund“: leer oder warum es nicht geht. Falsch gelesen fehlten schnell 0,3 V,
+    // deshalb zählt nur, was in sich stimmt.
+    public static Dictionary<string, object> Ram(string pfad)
+    {
+        List<int> vdd = new List<int>(), vddq = new List<int>();
+        string grund = "";
+        StringBuilder roh = new StringBuilder();
+        lock (sperre)
+        {
+            Laden(BUS, pfad);
+            Mutex m = Sperren("Access_SMBUS.HTP.Method", 1500);
+            if (m == null) throw new InvalidOperationException("Ein anderes Programm gibt den SMBus nicht frei.");
+            try
+            {
+                int[] register = new int[] { 0x21, 0x25, 0x2B, 0x3C, 0x3D };
+                for (int platz = 0; platz < 8; platz++)
+                {
+                    int a, b;
+                    // Nur wo der Hub eines DDR5-Riegels antwortet, sitzt daneben auch der Regler.
+                    if (!Lesen(0x50 + platz, 0, out a) || a != 0x51 || !Lesen(0x50 + platz, 1, out b) || b != 0x18) continue;
+                    int[] r = new int[register.Length];
+                    bool da = true;
+                    for (int i = 0; i < r.Length && da; i++) da = Lesen(0x48 + platz, register[i], out r[i]);
+                    roh.Append(roh.Length > 0 ? ", " : "").Append("Platz ").Append(platz).Append(':');
+                    if (!da) { roh.Append(" keine Antwort"); grund = "Der Spannungsregler auf dem RAM-Riegel antwortet nicht."; continue; }
+                    foreach (int x in r) roh.Append(' ').Append(x.ToString("X2"));
+                    if (r[3] != 0x8A || r[4] != 0x8C) { grund = "Den Spannungsregler auf dem RAM-Riegel (Hersteller " + r[3].ToString("X2") + r[4].ToString("X2") + ") kennt StepOC noch nicht."; continue; }
+                    int bereich = r[2] & 0x30, u = Millivolt(r[0], bereich != 0), q = Millivolt(r[1], bereich != 0);
+                    if ((bereich != 0 && bereich != 0x30) || u < 1000 || u > 1800 || q < 1000 || q > 1800) { grund = "Die Angaben des Spannungsreglers auf dem RAM-Riegel passen nicht zusammen."; continue; }
+                    vdd.Add(u);
+                    vddq.Add(q);
+                }
+            }
+            finally { Loslassen(m); }
+        }
+        if (grund == "" && vdd.Count == 0) grund = "Auf dem SMBus antwortet kein DDR5-Riegel.";
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["vdd"] = vdd.ToArray();
+        d["vddq"] = vddq.ToArray();
+        d["grund"] = grund;
+        d["roh"] = roh.ToString();
+        return d;
+    }
+
+    // ------------------------------------------------ Sensorchip
+
+    static int Port(int port) { return (int)(Aufruf(BOARD, "ioctl_pio_inb", 1, (ulong)port)[0] & 0xFF); }
+    static void Port(int port, int wert) { Aufruf(BOARD, "ioctl_pio_outb", 0, (ulong)port, (ulong)wert); }
+    static int Konfig(int register) { return (int)(Aufruf(BOARD, "ioctl_superio_inb", 1, (ulong)register)[0] & 0xFF); }
+
+    static int Messwert(int adresse)
+    {
+        Port(basis + 5, 0x4E);
+        Port(basis + 6, adresse >> 8);
+        Port(basis + 5, adresse & 0xFF);
+        return Port(basis + 6);
+    }
+
+    // Sucht den Chip und merkt sich seinen Port. Rückgabe: seine Kennung. Hat das BIOS die Messwerte versteckt oder abgeschaltet, bleibt
+    // es dabei: Freigeben hieße, eine Einstellung des Boards zu ändern.
+    public static string ChipSuchen(string pfad)
+    {
+        lock (sperre)
+        {
+            Laden(BOARD, pfad);
+            Mutex m = Sperren("Access_ISABUS.HTP.Method", 1500);
+            if (m == null) throw new InvalidOperationException("Ein anderes Programm gibt den Sensorchip nicht frei.");
+            try
+            {
+                for (int platz = 0; platz < 2; platz++)
+                {
+                    int port = platz == 0 ? 0x2E : 0x4E, id = 0, ort = 0;
+                    bool offen = false;
+                    Aufruf(BOARD, "ioctl_select_slot", 0, (ulong)platz);
+                    Port(port, 0x87);
+                    Port(port, 0x87);
+                    try
+                    {
+                        id = (Konfig(0x20) << 8) | Konfig(0x21);
+                        if (Array.IndexOf(new int[] { 0xD350, 0xD420, 0xD428, 0xD450, 0xD800 }, id & 0xFFF8) < 0) continue;
+                        // Erst danach gibt das Modul die Ports des Chips frei.
+                        Aufruf(BOARD, "ioctl_find_bars", 0);
+                        Aufruf(BOARD, "ioctl_superio_outb", 0, 0x07, 0x0B);
+                        offen = (Konfig(0x30) & 1) != 0 && (Konfig(0x28) & 0x10) == 0;
+                        ort = ((Konfig(0x60) << 8) | Konfig(0x61)) & 0xFFF8;
+                    }
+                    finally { Port(port, 0xAA); }
+                    if (!offen || ort < 0x100) throw new InvalidOperationException("Das BIOS gibt die Messwerte des Sensorchips nicht frei.");
+                    basis = ort;
+                    Port(basis + 5, 0x4E);
+                    int bank = Port(basis + 6), hersteller = (Messwert(0x804F) << 8) | Messwert(0x004F);
+                    Port(basis + 5, 0x4E);
+                    Port(basis + 6, bank);
+                    if (hersteller == 0x5CA3) return id.ToString("X4");
+                    basis = 0;
+                    throw new InvalidOperationException("Der Sensorchip antwortet nicht wie erwartet.");
+                }
+            }
+            finally { Loslassen(m); }
+        }
+        throw new InvalidOperationException("Auf dem Board antwortet kein bekannter Sensorchip.");
+    }
+
+    // Zählwerte der genannten Register. null, wenn gerade ein anderes Programm liest: dann eben beim nächsten Mal.
+    public static int[] ChipLesen(int[] register)
+    {
+        lock (sperre)
+        {
+            if (basis == 0) throw new InvalidOperationException("Der Sensorchip ist noch nicht gefunden.");
+            Mutex m = Sperren("Access_ISABUS.HTP.Method", 30);
+            if (m == null) return null;
+            try
+            {
+                Port(basis + 5, 0x4E);
+                int bank = Port(basis + 6);
+                int[] werte = new int[register.Length];
+                for (int i = 0; i < werte.Length; i++) werte[i] = Messwert(register[i]);
+                Port(basis + 5, 0x4E);
+                Port(basis + 6, bank);
+                return werte;
+            }
+            finally { Loslassen(m); }
+        }
+    }
+}
+
+// ------------------------------------------------ Intel (CoreStep): Was im BIOS eingestellt ist. ASUS legt das Übertaktungsmenü in einer
+// Variable des UEFI ab, jede Zahl doppelt: als Code für die Firmware und als Text, so wie ihn das Menü zeigt („1.40000“, „Auto“). Windows
+// liest die Variable selbst, dafür braucht es keinen Treiber. Geschrieben wird nichts.
+// Die Stellen stammen vom Maximus Z890 Hero mit BIOS 3503, Bereiche und Schritte aus dem BIOS-Handbuch von ASUS (E25061). Eine andere
+// Fassung kann sie verschieben: Passen Länge, Text und Code nicht zusammen, gilt nichts davon.
+public static class BiosWerte
+{
+    const string ASUS = "VARSTORE_OCMR_SETTINGS_NAME", ASUS_GUID = "{a3a3b874-7636-4182-ba1e-f52c584494e3}";
+    const int LAENGE = 19302, TEXTE = 0x0D0E, FELD = 20;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern uint GetFirmwareEnvironmentVariableExW(string name, string guid, byte[] puffer, uint groesse, out uint attribute);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr prozess, uint zugriff, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LookupPrivilegeValueW(string system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr token, bool alleAus, ref TokenRecht neu, uint laenge, IntPtr alt, IntPtr altLaenge);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TokenRecht
+    {
+        public uint Anzahl;
+        public long Luid;
+        public uint Attribute;
+    }
+
+    static void RechtAn()
+    {
+        IntPtr token;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0020 | 0x0008, out token)) throw new Win32Exception();
+        try
+        {
+            TokenRecht r = new TokenRecht();
+            r.Anzahl = 1;
+            r.Attribute = 2;
+            if (!LookupPrivilegeValueW(null, "SeSystemEnvironmentPrivilege", out r.Luid)) throw new Win32Exception();
+            bool gut = AdjustTokenPrivileges(token, false, ref r, 0, IntPtr.Zero, IntPtr.Zero);
+            int fehler = Marshal.GetLastWin32Error();
+            if (!gut || fehler != 0) throw new Win32Exception(fehler);
+        }
+        finally { CloseHandle(token); }
+    }
+
+    // null: Diese Variable gibt es hier nicht (203), oder Windows startet ohne UEFI (1).
+    static byte[] Lesen(string name, string guid)
+    {
+        RechtAn();
+        byte[] puffer = new byte[65536];
+        uint attribute;
+        uint n = GetFirmwareEnvironmentVariableExW(name, guid, puffer, (uint)puffer.Length, out attribute);
+        if (n == 0)
+        {
+            int fehler = Marshal.GetLastWin32Error();
+            if (fehler == 203 || fehler == 1) return null;
+            throw new Win32Exception(fehler);
+        }
+        byte[] daten = new byte[n];
+        Buffer.BlockCopy(puffer, 0, daten, 0, (int)n);
+        return daten;
+    }
+
+    // saGemessen: VccSA laut Sensorchip in mV, 0 ohne Messwert. Rückgabe: null ohne diese Variable, sonst siehe Deuten
+    public static Dictionary<string, object> Asus(int saGemessen)
+    {
+        byte[] b = Lesen(ASUS, ASUS_GUID);
+        return b == null ? null : Deuten(b, saGemessen);
+    }
+
+    static InvalidOperationException Fremd(string wo)
+    {
+        return new InvalidOperationException("Dieses BIOS legt die Einstellungen anders ab, als StepOC es kennt (" + wo + ").");
+    }
+
+    static int Code(byte[] b, int stelle) { return b[stelle] | (b[stelle + 1] << 8); }
+
+    static string Text(byte[] b, int nr)
+    {
+        StringBuilder t = new StringBuilder();
+        for (int i = 0; i < FELD / 2; i++)
+        {
+            int c = Code(b, TEXTE + nr * FELD + i * 2);
+            if (c == 0) break;
+            if (c < 32 || c > 126) throw Fremd("Text " + nr);
+            t.Append((char)c);
+        }
+        return t.ToString();
+    }
+
+    static bool Leer(string t) { return t.Length == 0 || t == "Auto"; }
+
+    // Zahl mal 1000, damit nichts gerundet wird. -1: keine Zahl
+    static int Tausendstel(string t)
+    {
+        decimal d;
+        return decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out d) && d < 1000000 ? (int)Math.Round(d * 1000) : -1;
+    }
+
+    // Eine Spannung in mV, 0 bei Auto. Der Code zählt ab 1 die Schritte vom kleinsten Wert an. schritt 0: Diese Rechnung ist nicht bekannt.
+    static int Volt(byte[] b, string name, int nr, int stelle, int kleinster, int schritt)
+    {
+        string t = Text(b, nr);
+        int code = Code(b, stelle);
+        if (Leer(t)) { if (code != 0) throw Fremd(name); return 0; }
+        int mv = Tausendstel(t);
+        if (code == 0 || mv < 400 || mv > 2500 || (schritt > 0 && mv != kleinster + (code - 1) * schritt)) throw Fremd(name);
+        return mv;
+    }
+
+    static int Faktor(byte[] b, string name, int nr, int stelle)
+    {
+        string t = Text(b, nr);
+        if (Leer(t)) { if (b[stelle] != 0) throw Fremd(name); return 0; }
+        if (Tausendstel(t) != b[stelle] * 1000) throw Fremd(name);
+        return b[stelle];
+    }
+
+    // Die Riegel nennt das Menü bis zu sechsmal, einmal für alle und einmal je Platz. -1: verschieden eingestellt
+    static int Riegel(byte[] b, int plus)
+    {
+        int wert = 0;
+        foreach (int nr in new int[] { 264, 272, 294, 312, 330, 348 })
+        {
+            string t = Text(b, nr + plus);
+            if (Leer(t)) continue;
+            int mv = Tausendstel(t);
+            if (wert != 0 && mv != wert) return -1;
+            wert = mv;
+        }
+        return wert;
+    }
+
+    static readonly int[] BEKANNT = new int[] { 226, 238, 264, 266, 272, 274, 294, 296, 312, 314, 330, 332, 348, 350, 638, 640, 642 };
+
+    // VccSA stand beim Untersuchen auf Auto. Nach der Reihenfolge im Menü gehören ihr die beiden Texte vor VnnAON und deren Codes hinter der
+    // Betriebsart 0x1BE (0 Auto, 1 „Manual Mode“), gerechnet wird laut Handbuch ab 0,700 V in Schritten von 5 mV. Gesehen hat das noch
+    // niemand, deshalb gilt ein Wert nur, wenn auch der Messwert dazu passt. 0 heißt: Dort steht nichts, und nirgends sonst steht eine
+    // Spannung nahe am Messwert, die niemand erklärt. Sonst -1, unklar. stelle: wo es steht, fürs Protokoll
+    static int VccSa(byte[] b, int gemessen, out string stelle)
+    {
+        stelle = "";
+        for (int nr = 0; nr < (LAENGE - TEXTE) / FELD; nr++)
+        {
+            string t = Text(b, nr);
+            if (Leer(t) || Array.IndexOf(BEKANNT, nr) >= 0) continue;
+            int mv = t.Length == 7 && t[1] == '.' ? Tausendstel(t) : -1;
+            int code = mv >= 700 && mv <= 1700 && mv % 5 == 0 ? (mv - 700) / 5 + 1 : 0;
+            if (nr == 222 || nr == 224)
+            {
+                int s = nr == 222 ? 0x1C0 : 0x1C2;
+                if (b[0x1BE] == 0) continue;
+                if (b[0x1BE] == 1 && code > 0 && Code(b, s) == code && gemessen > 0 && Math.Abs(mv - gemessen) <= 30)
+                {
+                    stelle = "Text " + nr + ", Code 0x" + s.ToString("X");
+                    return mv;
+                }
+            }
+            else if (nr >= 174 && nr < 264 && mv >= 0 && mv < 500) { }    // Versatz einer Boardspannung
+            else if (code == 0 || (gemessen > 0 && Math.Abs(mv - gemessen) > 40) || Erklaert(b, mv, code)) continue;
+            if (stelle.Length == 0) stelle = "Text " + nr + " „" + t + "“";
+        }
+        return stelle.Length > 0 ? -1 : 0;
+    }
+
+    // Kernspannungen rechnen ab 0,250 V in Schritten von 1 mV. Bei den Boardspannungen bleibt ein Text womöglich stehen, wenn sie wieder auf
+    // Auto stehen, dann ist ihre Betriebsart 0.
+    static bool Erklaert(byte[] b, int mv, int code)
+    {
+        for (int s = 0x230; s < 0x340; s++) if (Code(b, s) == mv - 249) return true;
+        for (int s = 0x180; s < 0x1BE; s++) if (Code(b, s) == code && b[s - 2] == 0) return true;
+        return false;
+    }
+
+    // Spannungen in mV und Takte als Faktor, 0 heißt Auto, -1 unklar
+    public static Dictionary<string, object> Deuten(byte[] b, int saGemessen)
+    {
+        if (b.Length != LAENGE) throw Fremd("Länge " + b.Length);
+        // Der Grundtakt ist auch im Werkszustand gesetzt: dreimal, in 1/100 MHz
+        for (int i = 0; i < 3; i++)
+        {
+            int takt = Code(b, 2 + i * 4);
+            string t = Text(b, i * 2);
+            if (takt < 4000 || (!Leer(t) && Tausendstel(t) != takt * 10)) throw Fremd("BCLK");
+        }
+        Dictionary<string, object> w = new Dictionary<string, object>();
+        int vnnaon = Volt(b, "VnnAON", 226, 0x1C6, 770, 10);
+        if (b[0x1C4] > 1) throw Fremd("VnnAON");
+        w["vnnaon"] = b[0x1C4] == 1 ? vnnaon : 0;
+        w["vdd2"] = Volt(b, "VDD2", 238, 0x1D4, 900, 10);
+        w["vccddq"] = Volt(b, "VccDDQ", 638, 0x4DC, 0, 0);
+        // Die Regler der RAM-Schnittstelle stehen beieinander. Steht dort noch eine Spannung, ist womöglich sie VccDDQ.
+        for (int nr = 600; nr < 680 && (int)w["vccddq"] == 0; nr++)
+        {
+            string t = Text(b, nr);
+            if (t.Length == 7 && t[1] == '.' && Array.IndexOf(BEKANNT, nr) < 0) w["vccddq"] = -1;
+        }
+        w["vcciog"] = Volt(b, "VccIOG", 640, 0x4DE, 800, 1);
+        w["vccclk"] = Volt(b, "VccCLK", 642, 0x4E0, 800, 1);
+        string stelle;
+        w["vccsa"] = VccSa(b, saGemessen, out stelle);
+        w["stelle"] = stelle;
+        w["dram_vdd"] = Riegel(b, 0);
+        w["dram_vddq"] = Riegel(b, 2);
+        w["d2d"] = Faktor(b, "D2D", 59, 0x83);
+        w["ngu"] = Faktor(b, "NGU", 61, 0x85);
+        return w;
     }
 }
 
@@ -2544,6 +3071,151 @@ public static class Fehlerdaten
             pos += laenge;
         }
         return null;
+    }
+}
+// ------------------------------------------------ Windows-Recht „Sperren von Seiten im Speicher“. Nur damit bekommen RAM-Test und
+// Diagnose große Speicherseiten. Eingetragen wird es für das Konto, unter dem StepOC läuft, so wie es secpol.msc täte. Das fehlt in
+// Windows Home. Es gilt erst nach dem nächsten Anmelden.
+public static class SeitenRecht
+{
+    const string RECHT = "SeLockMemoryPrivilege";
+    // Für das Konto gibt es keinen Eintrag, ihm ist also kein einziges Recht zugeteilt.
+    const uint KEIN_EINTRAG = 0xC0000034;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct LsaText
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct LsaAttribute
+    {
+        public int Length;
+        public IntPtr RootDirectory;
+        public IntPtr ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor;
+        public IntPtr SecurityQualityOfService;
+    }
+
+    [DllImport("advapi32.dll")]
+    static extern uint LsaOpenPolicy(IntPtr system, ref LsaAttribute attribute, uint zugriff, out IntPtr griff);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaAddAccountRights(IntPtr griff, byte[] sid, LsaText[] rechte, uint anzahl);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaRemoveAccountRights(IntPtr griff, byte[] sid, [MarshalAs(UnmanagedType.U1)] bool alle, LsaText[] rechte, uint anzahl);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaEnumerateAccountRights(IntPtr griff, byte[] sid, out IntPtr rechte, out uint anzahl);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaFreeMemory(IntPtr zeiger);
+    [DllImport("advapi32.dll")]
+    static extern uint LsaClose(IntPtr griff);
+    [DllImport("advapi32.dll")]
+    static extern int LsaNtStatusToWinError(uint status);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int art, IntPtr daten, int laenge, out int noetig);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+
+    static void Pruefen(uint status)
+    {
+        if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+    }
+
+    static byte[] Konto()
+    {
+        using (System.Security.Principal.WindowsIdentity ich = System.Security.Principal.WindowsIdentity.GetCurrent())
+        {
+            byte[] sid = new byte[ich.User.BinaryLength];
+            ich.User.GetBinaryForm(sid, 0);
+            return sid;
+        }
+    }
+
+    // zugriff: 0x800 POLICY_LOOKUP_NAMES zum Lesen, zum Eintragen dazu 0x10 POLICY_CREATE_ACCOUNT
+    static IntPtr Oeffnen(uint zugriff)
+    {
+        LsaAttribute a = new LsaAttribute();
+        a.Length = Marshal.SizeOf(typeof(LsaAttribute));
+        IntPtr griff;
+        Pruefen(LsaOpenPolicy(IntPtr.Zero, ref a, zugriff, out griff));
+        return griff;
+    }
+
+    // Hat StepOC das Recht jetzt schon? Windows vergibt es beim Anmelden.
+    public static bool Aktiv()
+    {
+        long gesucht;
+        if (!LookupPrivilegeValue(null, RECHT, out gesucht)) throw new Win32Exception();
+        using (System.Security.Principal.WindowsIdentity ich = System.Security.Principal.WindowsIdentity.GetCurrent())
+        {
+            int laenge;
+            GetTokenInformation(ich.Token, 3, IntPtr.Zero, 0, out laenge);
+            if (laenge <= 0) throw new Win32Exception();
+            IntPtr daten = Marshal.AllocHGlobal(laenge);
+            try
+            {
+                if (!GetTokenInformation(ich.Token, 3, daten, laenge, out laenge)) throw new Win32Exception();
+                // Anzahl, danach je Recht 12 Byte: Nummer und Schalter
+                int anzahl = Marshal.ReadInt32(daten);
+                for (int i = 0; i < anzahl; i++) if (Marshal.ReadInt64(daten, 4 + 12 * i) == gesucht) return true;
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(daten);
+            }
+        }
+    }
+
+    // Steht es für dieses Konto selbst in den Richtlinien? Was es über eine Gruppe bekommt, nennt Windows hier nicht.
+    public static bool Eingetragen()
+    {
+        IntPtr griff = Oeffnen(0x800);
+        IntPtr liste = IntPtr.Zero;
+        try
+        {
+            uint anzahl;
+            uint status = LsaEnumerateAccountRights(griff, Konto(), out liste, out anzahl);
+            if (status == KEIN_EINTRAG) return false;
+            Pruefen(status);
+            int breite = Marshal.SizeOf(typeof(LsaText));
+            for (int i = 0; i < (int)anzahl; i++)
+            {
+                LsaText t = (LsaText)Marshal.PtrToStructure(new IntPtr(liste.ToInt64() + i * breite), typeof(LsaText));
+                if (Marshal.PtrToStringUni(t.Buffer, t.Length / 2) == RECHT) return true;
+            }
+            return false;
+        }
+        finally
+        {
+            if (liste != IntPtr.Zero) LsaFreeMemory(liste);
+            LsaClose(griff);
+        }
+    }
+
+    public static void Setzen(bool an)
+    {
+        IntPtr griff = Oeffnen(0x810);
+        IntPtr name = Marshal.StringToHGlobalUni(RECHT);
+        try
+        {
+            LsaText[] recht = new LsaText[1];
+            recht[0].Length = (ushort)(RECHT.Length * 2);
+            recht[0].MaximumLength = (ushort)(RECHT.Length * 2 + 2);
+            recht[0].Buffer = name;
+            byte[] sid = Konto();
+            uint status = an ? LsaAddAccountRights(griff, sid, recht, 1) : LsaRemoveAccountRights(griff, sid, false, recht, 1);
+            if (an || status != KEIN_EINTRAG) Pruefen(status);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(name);
+            LsaClose(griff);
+        }
     }
 }
 '@
@@ -3234,6 +3906,28 @@ function Get-PawnIoVersion {
     try { return [string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO' -Name 'DisplayVersion' -ErrorAction Stop).DisplayVersion } catch { return '' }
 }
 
+# Darf StepOC Seiten im Speicher sperren? Ohne dieses Windows-Recht bekommen RAM-Test und Diagnose keine großen Seiten (2 MB).
+#   aktiv    für dieses Konto eingetragen und gültig
+#   wartet   eingetragen, gilt aber erst nach dem nächsten Anmelden
+#   noch     nicht für dieses Konto eingetragen, aber gültig: gerade zurückgenommen oder über eine Gruppe
+#   fehlt; leer, wenn es sich nicht feststellen lässt
+function Get-SeitenRecht {
+    if (-not $Script:NativeOk) { return '' }
+    try { $gilt = [SeitenRecht]::Aktiv(); $steht = [SeitenRecht]::Eingetragen() }
+    catch { Write-LogFehler 'warnung' ('Windows-Recht für große Speicherseiten: ' + (Get-Grundmeldung $_)) $_; return '' }
+    if ($steht) { if ($gilt) { return 'aktiv' } else { return 'wartet' } }
+    if ($gilt) { return 'noch' }
+    return 'fehlt'
+}
+
+function Set-SeitenRecht([bool]$an) {
+    if (-not $Script:NativeOk) { throw 'Die nativen Hilfen fehlen, ohne sie lässt sich das Recht nicht ändern.' }
+    try { [SeitenRecht]::Setzen($an) } catch { throw ('Windows hat es abgelehnt: ' + (Get-Grundmeldung $_)) }
+    Update-Voraussetzungen -Erzwingen
+    if ($an) { Write-Ereignis 'ok' 'Das Recht „Sperren von Seiten im Speicher“ ist eingetragen. Es gilt nach dem nächsten Ab- und Anmelden bei Windows.' }
+    else { Write-Ereignis 'info' 'Das Recht „Sperren von Seiten im Speicher“ ist zurückgenommen. Bis zum nächsten Abmelden gilt es noch.' }
+}
+
 function Update-Voraussetzungen([switch]$Erzwingen) {
     $jetzt = [DateTime]::Now
     if (-not $Erzwingen -and $Script:VorZeit -and ($jetzt - $Script:VorZeit).TotalSeconds -lt 20) { return }
@@ -3254,6 +3948,7 @@ function Update-Voraussetzungen([switch]$Erzwingen) {
         codetest      = (Test-Path -LiteralPath $Pfade.CodeTest)
         compiler      = [string](Find-Compiler).pfad
         compilerName  = [string](Find-Compiler).name
+        recht         = (Get-SeitenRecht)
     }
 }
 
@@ -3480,6 +4175,29 @@ function Initialize-CoZugriff {
     Update-SmuMessung
     Update-PboGrenzen
     Update-Rangfolge
+    if (-not $ProfilAnwenden) { try { Write-AmdEinstellung } catch { Write-Log 'info' ('Speicher und Spannungen: ' + $_.Exception.Message) } }
+}
+
+# AMD: Womit der PC gerade läuft, steht je Programmstart einmal im Protokoll. Wer damit später einen Lauf auswertet, sieht so RAM-Takt,
+# Timings und Spannungen dazu. Bei Intel schreibt das Initialize-Volt.
+function Write-AmdEinstellung {
+    $s = (Get-SpeicherInfo).speicher
+    if ($null -eq $s) { return }
+    $teile = @()
+    $mts = Get-RamTakt
+    if ($null -ne $mts) { $teile += ($(if ([string]$s.typ) { [string]$s.typ } else { 'RAM' }) + '-' + $mts) }
+    if ($s.timings -and $null -ne $s.timings.CL) { $teile += (@(foreach ($name in @('CL', 'RCDRD', 'RP', 'RAS')) { if ($null -ne $s.timings[$name]) { [string]$s.timings[$name] } else { '?' } }) -join '-') }
+    foreach ($name in @('UCLK', 'FCLK')) { if ([double]$s[$name] -gt 0) { $teile += ($name + ' ' + [int][Math]::Round([double]$s[$name]) + ' MHz') } }
+    $volt = Get-DiagnoseSpannungen $s
+    $liste = Format-VoltListe $volt
+    if ($liste) { $teile += $liste }
+    $vpp = $null
+    if ($s.aod) { $vpp = $s.aod.MemVpp }
+    foreach ($x in @(@('VDD Misc', $s.VDD_MISC), @('DRAM VPP', $vpp))) { if ([double]$x[1] -gt 0.4 -and [double]$x[1] -lt 2.5) { $teile += ([string]$x[0] + ' ' + (Format-Volt ([double]$x[1]))) } }
+    $fehlt = @(Get-DiagnoseSchienen | Where-Object { $null -eq $volt[[string]$_.id] } | ForEach-Object { [string]$_.name })
+    $text = 'Eingestellt: ' + $(if ($teile.Count -gt 0) { $teile -join ', ' } else { 'nichts lesbar' }) + '.'
+    if ($fehlt.Count -gt 0) { $text += ' Ohne Wert: ' + ($fehlt -join ', ') + '.' }
+    Write-Log 'info' $text
 }
 
 # Wie ZenTimings: ZenStates-Core installiert beim Laden den Treiber inpoutx64. Den entfernt ein Hintergrundprozess
@@ -4529,6 +5247,22 @@ function Register-ProfilAufgabe {
     }
 }
 
+# Startet die Aufgabe StepOC noch aus einem anderen Ordner, etwa nach dem Entpacken einer neuen Version? Dann zeigt sie ab jetzt
+# hierher. Den anderen Ordner merkt sich StepOC für den Vorschlag unter „Einrichtung“.
+$Script:AufgabeOrdner = ''
+function Update-ProfilAufgabe {
+    $aufruf = ''
+    try { $aufruf = [string]@((Get-ScheduledTask -TaskName $Script:ProfilAufgabe -TaskPath $Script:AufgabePfad -ErrorAction Stop).Actions)[0].Arguments } catch { return }
+    if (-not ($aufruf -match '-File "([^"]+)"')) { return }
+    $dort = [string]$Matches[1]
+    if ($dort -ieq $PSCommandPath) { return }
+    $Script:AufgabeOrdner = [System.IO.Path]::GetDirectoryName($dort)
+    $name = [string]$Script:ProfilDaten.automatik.name
+    if (-not $name) { return }
+    Register-ProfilAufgabe
+    Write-Ereignis 'info' ('Profil „' + $name + '“ wird nach der Anmeldung ab jetzt von dieser Version angewendet, nicht mehr von der in ' + $Script:AufgabeOrdner + '.')
+}
+
 function Unregister-ProfilAufgabe {
     try { Unregister-ScheduledTask -TaskName $Script:ProfilAufgabe -TaskPath $Script:AufgabePfad -Confirm:$false -ErrorAction Stop } catch { }
 }
@@ -4620,13 +5354,7 @@ function Get-CpuModell {
 # Arrow Lake auf dem Desktop (Core Ultra 200S und 200HX, Familie 6 Modell 198); andere Generationen bleiben außen vor.
 function Get-IntelSpeicher {
     if ((Get-CpuModell) -ne 198) { throw 'Die Timings liest CoreStep bisher nur bei Arrow Lake für den Desktop (Core Ultra 200S).' }
-    if (-not $Script:NativeOk) { throw ('Die nativen Hilfen fehlen: ' + $Script:NativeFehler) }
-    if (-not (Test-PawnIo)) { throw 'PawnIO ist nicht installiert. Unter „Einrichtung“ lässt er sich installieren.' }
-    if (-not (Test-Path -LiteralPath $Pfade.IntelMchbar)) { throw 'IntelMCHBAR.bin fehlt im Ordner „werkzeuge“ des Programmordners.' }
-    if (-not [IntelSpeicher]::Bereit) {
-        $fehler = [IntelSpeicher]::Laden($Pfade.IntelMchbar)
-        if ($fehler) { throw $fehler }
-    }
+    Initialize-IntelSpeicher
     $roh = ConvertTo-Tabelle ([IntelSpeicher]::Timings())
     if (-not $Script:MchbarProtokolliert) {
         $Script:MchbarProtokolliert = $true
@@ -4652,6 +5380,15 @@ function Get-IntelSpeicher {
     return $stand
 }
 
+function Initialize-IntelSpeicher {
+    if (-not $Script:NativeOk) { throw ('Die nativen Hilfen fehlen: ' + $Script:NativeFehler) }
+    if (-not (Test-PawnIo)) { throw 'PawnIO ist nicht installiert. Unter „Einrichtung“ lässt er sich installieren.' }
+    if (-not (Test-Path -LiteralPath $Pfade.IntelMchbar)) { throw 'IntelMCHBAR.bin fehlt im Ordner „werkzeuge“ des Programmordners.' }
+    if ([IntelSpeicher]::Bereit) { return }
+    $fehler = [IntelSpeicher]::Laden($Pfade.IntelMchbar)
+    if ($fehler) { throw $fehler }
+}
+
 # Was die Seite „Timings“ bei Intel außerdem zeigt: Riegel, Umschaltzeiten, Power-Down und RTL. Es gehört nicht zu der Einstellung, die
 # Tests und Laufbuch speichern: Die RTL ändert sich mit jedem Training, und ältere Einträge kennen diese Werte nicht.
 function Add-IntelTimings($s) {
@@ -4675,11 +5412,316 @@ function Add-IntelTimings($s) {
     $s.rtl = @(foreach ($c in 0, 1) { ,@((@($rtl[2 * $c]) -join '/'), (@($rtl[2 * $c + 1]) -join '/')) })
 }
 
+# ============================================================== Spannungen rund um den RAM auslesen (Intel)
+
+# Vier Quellen: Was im BIOS eingestellt ist, steht bei bekannten Fassungen in dessen gespeicherten Einstellungen (Klasse BiosWerte). DRAM
+# VDD und VDDQ stehen als eingestellter Wert auch im Regler jedes DDR5-Riegels. VccSA, VDD2 und VnnAON misst der Sensorchip auf dem Board
+# (Klasse IntelSpannung), in Stufen von 9 und 18 mV. Der gemessene Wert liegt deshalb meist etwas neben dem eingestellten und ersetzt ihn
+# nur, wenn es keinen gibt: Steht die Spannung auf Auto, gilt er gerundet (Get-AutoVolt). VccDDQ, VccCLK und VccIOG nennt der Prozessor
+# (Update-ProzessorVolt). Was sich so nicht lesen lässt, trägt der Nutzer ein.
+
+# Eingänge des Sensorchips: Register, mV je Stufe, Spannungsteiler. Jedes Board ist anders verdrahtet, hier steht nur Geprüftes.
+$Script:SensorBretter = @{
+    # 30.12.2026, BIOS 3503: im selben Moment dieselben Werte wie HWiNFO
+    'ROG MAXIMUS Z890 HERO' = @{ vccsa = @(0x471, 8, 1.11); vdd2 = @(0x48A, 16, 1.11); vnnaon = @(0x48B, 16, 1.11) }
+}
+
+# Stufen im BIOS-Menü in mV, aus dem Handbuch von ASUS (E25061). Die drei aus dem Prozessor sind auf 5 mV gerundet: Seine Regler treffen
+# den Wert aus dem BIOS auf 2 mV genau, aus 1,251 V wird so wieder 1,250 V.
+$Script:BiosStufen = @{ vccsa = 5; vdd2 = 10; vnnaon = 10; vccddq = 5; vccclk = 5; vcciog = 5 }
+
+# Diese erzeugt der Prozessor selbst, auf dem Board misst sie niemand.
+$Script:ProzessorSchienen = @('vccddq', 'vccclk', 'vcciog')
+
+# Was auf Auto gilt, wenn es nichts zu lesen gibt. Das Handbuch nennt für VccDDQ 1,1 V, HWiNFO zeigte am 30.12.2026 auf Auto dasselbe.
+$Script:AutoWerte = @{ 'ROG MAXIMUS Z890 HERO' = @{ vccddq = 1.1 } }
+
+function Initialize-Volt {
+    if (-not $Cpu.intel -or (Get-DiagnoseDdr) -lt 5) { return }
+    $v = $Script:Volt
+    try { $v.board = ([string](Get-CimInstance -ClassName Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1).Product).Trim() } catch { }
+    $v.ramGrund = ''; $v.chipGrund = ''; $v.prozessor = @{}; $v.anders = @()
+    if (-not $Script:NativeOk) { $v.ramGrund = 'Die nativen Hilfen fehlen.' }
+    elseif (-not (Test-PawnIo)) { $v.ramGrund = 'PawnIO ist nicht installiert. Unter „Einrichtung“ lässt er sich installieren.' }
+    if ($v.ramGrund) { $v.chipGrund = $v.ramGrund } else { Update-RamVolt; Initialize-ChipVolt }
+    Update-BiosVolt
+    Update-ProzessorVolt
+    Set-GeleseneVolt
+}
+
+function Initialize-ChipVolt {
+    $v = $Script:Volt
+    $name = [string]$v.board
+    if (-not $Script:SensorBretter.ContainsKey($name)) { $v.chipGrund = 'An welchem Eingang des Sensorchips sie hängen, ist für dieses Board noch nicht bekannt.'; return }
+    try {
+        if (-not (Test-Path -LiteralPath $Pfade.LpcModul)) { throw 'LpcIO.bin fehlt im Ordner „werkzeuge“ des Programmordners.' }
+        $id = [IntelSpannung]::ChipSuchen($Pfade.LpcModul)
+        $v.brett = $Script:SensorBretter[$name]
+        Update-ChipVolt
+        Write-Log 'info' ('Spannungen gemessen, Sensorchip ' + $id + ': ' + (Format-VoltListe $v.gemessen) + '.')
+    } catch { $v.brett = $null; $v.chipGrund = Get-Grundmeldung $_; Write-Log 'warnung' ('Sensorchip: ' + $v.chipGrund) }
+}
+
+# Einstellungen aus dem BIOS. Sie gelten für diesen Windows-Start, ändern lassen sie sich nur im BIOS selbst.
+function Update-BiosVolt {
+    $v = $Script:Volt
+    $alt = $v.biosText
+    $v.bios = $null; $v.biosVolt = @{}; $v.auto = @(); $v.biosGrund = ''; $v.biosText = ''
+    try {
+        if (-not $Script:NativeOk) { throw 'Die nativen Hilfen fehlen.' }
+        $sa = 0
+        if ($null -ne $v.gemessen.vccsa) { $sa = [int][Math]::Round([double]$v.gemessen.vccsa * 1000) }
+        $w = [BiosWerte]::Asus($sa)
+        if ($null -eq $w) { $v.biosGrund = 'Wo dieses Mainboard die Einstellungen ablegt, ist noch nicht bekannt.'; return }
+        $w = ConvertTo-Tabelle $w
+        $volt = @{}; $auto = @()
+        foreach ($s in @(Get-DiagnoseSchienen)) {
+            $id = [string]$s.id
+            if ($null -eq $w[$id]) { continue }
+            if ([int]$w[$id] -gt 0) { $volt[$id] = [int]$w[$id] / 1000.0 } elseif ([int]$w[$id] -eq 0) { $auto += $id }
+        }
+        $widerspruch = Get-BiosWiderspruch $volt
+        if ($widerspruch) { throw $widerspruch }
+        # Was die Riegel melden, liegt wirklich an und gilt vor dem, was im BIOS steht.
+        $v.biosVolt = $volt
+        $v.auto = @($auto | Where-Object { $null -eq $v.riegel[$_] })
+        $v.bios = @{ ngu = [int]$w.ngu; d2d = [int]$w.d2d }
+        $takte = @(foreach ($x in @(@('NGU', $v.bios.ngu), @('D2D', $v.bios.d2d))) { if ([int]$x[1] -gt 0) { [string]$x[0] + ' x' + $x[1] } else { [string]$x[0] + ' Auto' } }) -join ', '
+        $v.biosText = 'BIOS-Einstellungen gelesen: ' + (@(@((Format-VoltListe $volt), $takte) | Where-Object { $_ }) -join ', ') + $(if ($auto.Count -gt 0) { ', auf Auto: ' + (@($auto | ForEach-Object { Get-SchienenName $_ }) -join ', ') }) + '.'
+        if ([string]$w.stelle) { $v.biosText += ' VccSA: ' + $(if ([int]$w.vccsa -lt 0) { 'nicht zuzuordnen, ' }) + $w.stelle + '.' }
+        if ($v.biosText -ne $alt) { Write-Log 'info' $v.biosText }
+    } catch {
+        $v.biosGrund = Get-Grundmeldung $_
+        Write-Log 'warnung' ('BIOS-Einstellungen: ' + $v.biosGrund)
+    }
+}
+
+# VccDDQ, VccCLK und VccIOG, wie der Prozessor sie gerade eingestellt hat ([IntelSpeicher]::Regler). Ob die Stellen dafür stimmen, prüft
+# CoreStep selbst: Zwei der drei müssen im BIOS fest eingestellt sein und dort genauso stehen. Das merkt es sich für diesen Prozessor, dann
+# gelten alle drei. geprueft: Diese standen selbst schon einmal wie im BIOS. Ein Lesefehler lässt stehen, was in dieser Sitzung gelesen ist.
+function Update-ProzessorVolt {
+    $v = $Script:Volt
+    $v.prozGrund = ''
+    if ((Get-CpuModell) -ne 198 -or -not $Script:NativeOk -or -not (Test-PawnIo)) { return }
+    $text = ''; $stufe = 'info'
+    try {
+        Initialize-IntelSpeicher
+        $r = ConvertTo-Tabelle ([IntelSpeicher]::Regler())
+        $ist = @{}; $passt = @(); $anders = @()
+        foreach ($k in $Script:ProzessorSchienen) {
+            $ist[$k] = [Math]::Round([double]$r[$k] / 1000.0, 3)
+            if ($null -eq $v.biosVolt[$k]) { continue }
+            # Die Regler haben Stufen von 2,6 oder 3,9 mV, der Wert im BIOS liegt meist dazwischen.
+            if ([Math]::Abs([double]$ist[$k] - [double]$v.biosVolt[$k]) -lt 0.0055) { $passt += $k } else { $anders += $k }
+        }
+        $gelesen = (Format-VoltListe $ist) + ' (' + [string]$r.Roh + ')'
+        $stellen = Read-Json $Pfade.IntelRegler
+        $namen = @()
+        if ($stellen -is [hashtable] -and [string]$stellen.cpu -eq [string]$Cpu.name) { $namen = @(@($stellen.namen) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+        # Zwei auf einmal sind kein Zufall mehr. Ist das einmal so gewesen, zählt danach jede für sich dazu.
+        $neu = @($passt | Where-Object { $namen -notcontains $_ })
+        if ($neu.Count -ge 2 -or ($neu.Count -gt 0 -and $namen.Count -gt 0)) {
+            $namen += $neu
+            Write-Log 'info' ('Spannungen aus dem Prozessor: Die Stelle stimmt für ' + (@($neu | ForEach-Object { Get-SchienenName $_ }) -join ', ') + ', dort steht derselbe Wert wie im BIOS.')
+            try { Write-Json $Pfade.IntelRegler @{ cpu = [string]$Cpu.name; zeit = (Get-Zeitstempel); namen = $namen; gelesen = $gelesen } } catch { }
+        }
+        $v.geprueft = $namen
+        $v.prozessor = @{}; $v.anders = @()
+        if ($namen.Count -gt 0) {
+            $text = 'Spannungen aus dem Prozessor: ' + $gelesen + '.'
+            foreach ($k in $Script:ProzessorSchienen) { if ([double]$ist[$k] -ge 0.5 -and [double]$ist[$k] -le 1.5) { $v.prozessor[$k] = $ist[$k] } }
+            foreach ($k in $anders) {
+                if ($null -eq $v.prozessor[$k]) { continue }
+                $satz = (Get-SchienenName $k) + ' steht im BIOS auf ' + (Format-Volt ([double]$v.biosVolt[$k])) + ', der Prozessor nennt aber ' + (Format-Volt ([double]$ist[$k])) + '.' + (Get-BypassHinweis $k)
+                $v.anders += @{ id = $k; text = $satz }
+                $text += ' ' + $satz; $stufe = 'warnung'
+            }
+        } elseif ($anders.Count -gt 0) {
+            $v.prozGrund = 'Was der Prozessor nennt, passt nicht zum BIOS: ' + (@($anders | ForEach-Object { (Get-SchienenName $_) + ' ' + (Format-Volt ([double]$ist[$_])) + ' statt ' + (Format-Volt ([double]$v.biosVolt[$_])) }) -join ', ') + '.'
+            $text = 'Spannungen aus dem Prozessor zählen nicht: ' + $gelesen + '. ' + $v.prozGrund; $stufe = 'warnung'
+        } else { $text = 'Spannungen aus dem Prozessor, noch ungeprüft: ' + $gelesen + '. Zum Prüfen müssen zwei davon im BIOS fest eingestellt sein.' }
+    } catch {
+        $grund = Get-Grundmeldung $_
+        if ($v.prozessor.Count -eq 0) { $v.prozGrund = $grund }
+        $text = 'Spannungen aus dem Prozessor: ' + $grund; $stufe = 'warnung'
+    }
+    if ($text -ne $v.prozText) { $v.prozText = $text; $Script:BuchVersion++; Write-Log $stufe $text }
+}
+
+# Ein fester Wert greift bei diesen dreien erst mit einer zweiten Einstellung im BIOS. Ihr Name steht im Tipp zur Spannung.
+function Get-BypassHinweis([string]$id) {
+    $s = Get-Schiene $id
+    if ($null -ne $s -and [string]$s.tipp -match '„([^“]+ Bypass)“') { return (' Womöglich steht im BIOS „' + [string]$Matches[1] + '“ nicht auf Disabled.') }
+    return ''
+}
+
+# Kommt die Änderung, die gleich gemessen werden soll, im Prozessor nicht an, mäße der Lauf dasselbe noch einmal. Das gilt nur bei Spannungen,
+# deren Stelle selbst geprüft ist, sonst bleibt es beim Hinweis auf der Seite. Rückgabe: leer oder der Satz dazu
+function Get-VoltOhneWirkung($a) {
+    if ([string]$a.einheit -ne 'V' -or $null -eq $a.von -or $null -eq $a.nach -or @($Script:Volt.geprueft) -notcontains [string]$a.was) { return '' }
+    $ist = $Script:Volt.prozessor[[string]$a.was]
+    if ($null -eq $ist -or [Math]::Abs([double]$ist - [double]$a.nach) -lt 0.0055 -or [Math]::Abs([double]$ist - [double]$a.von) -ge 0.0055) { return '' }
+    return ('Der neue Wert für ' + [string]$a.name + ' kommt nicht an: Im Prozessor sind weiter ' + (Format-Volt ([double]$ist)) + ' eingestellt.' + (Get-BypassHinweis ([string]$a.was)))
+}
+
+# Nach einem misslungenen Start setzt das Board vorübergehend sichere Werte ein, gespeichert bleiben die eingestellten. Dann zählt nichts
+# davon. Der Sensorchip misst leicht daneben, deshalb gelten hier erst 50 mV als Widerspruch.
+function Get-BiosWiderspruch($volt) {
+    $v = $Script:Volt
+    $teile = @()
+    foreach ($k in @('vdd2', 'vnnaon')) {
+        if ($null -ne $volt[$k] -and $null -ne $v.gemessen[$k] -and [Math]::Abs([double]$volt[$k] - [double]$v.gemessen[$k]) -gt 0.05) { $teile += ((Get-SchienenName $k) + ' steht auf ' + (Format-Volt ([double]$volt[$k])) + ', gemessen sind ' + (Format-Volt ([double]$v.gemessen[$k]))) }
+    }
+    # Beide zusammen, denn welcher der zwei Werte im BIOS VDD und welcher VDDQ ist, ist nur aus der Reihenfolge im Menü geschlossen.
+    $namen = @('dram_vdd', 'dram_vddq')
+    if (@($namen | Where-Object { $null -eq $volt[$_] -or $null -eq $v.riegel[$_] }).Count -eq 0) {
+        $a = @($namen | ForEach-Object { ([double]$volt[$_]).ToString('0.000', $Script:Deutsch) } | Sort-Object) -join ' und '
+        $b = @($namen | ForEach-Object { ([double]$v.riegel[$_]).ToString('0.000', $Script:Deutsch) } | Sort-Object) -join ' und '
+        if ($a -ne $b) { $teile += ('DRAM VDD und VDDQ stehen auf ' + $a + ' V, in den RAM-Riegeln auf ' + $b + ' V') }
+    }
+    if ($teile.Count -eq 0) { return '' }
+    return 'Das Board läuft gerade nicht mit den gespeicherten Einstellungen: ' + ($teile -join '; ') + '.'
+}
+
+# DRAM VDD und VDDQ ändern sich nur im BIOS. Ein Lesefehler lässt deshalb stehen, was in dieser Sitzung schon gelesen ist.
+function Update-RamVolt {
+    $v = $Script:Volt
+    try {
+        if (-not (Test-Path -LiteralPath $Pfade.SmbusModul)) { throw 'SmbusI801.bin fehlt im Ordner „werkzeuge“ des Programmordners.' }
+        $r = ConvertTo-Tabelle ([IntelSpannung]::Ram($Pfade.SmbusModul))
+        $werte = @{}
+        $grund = [string]$r.grund
+        foreach ($x in @(@('dram_vdd', $r.vdd), @('dram_vddq', $r.vddq))) {
+            $mv = @($x[1] | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+            if ($mv.Count -gt 1 -and -not $grund) { $grund = 'Die RAM-Riegel sind verschieden eingestellt.' }
+            if ($mv.Count -gt 0) { $werte[$x[0]] = $mv[0] / 1000.0 }
+        }
+        $anders = ([string]$r.roh -ne [string]$v.ramRoh)
+        $v.ramRoh = [string]$r.roh
+        if ($grund) { throw $grund }
+        $v.riegel = $werte
+        $v.ramGrund = ''
+        if ($anders) { Write-Log 'info' ('Spannungen aus den RAM-Riegeln: ' + (Format-VoltListe $werte) + ' (' + $v.ramRoh + ').') }
+    } catch {
+        $grund = Get-Grundmeldung $_
+        if ($grund -ne $v.ramGrund) { Write-Log 'warnung' ('RAM-Riegel: ' + $grund + $(if ($v.ramRoh) { ' (' + $v.ramRoh + ')' })) }
+        if ($v.riegel.Count -eq 0) { $v.ramGrund = $grund }
+    }
+    Set-GeleseneVolt
+}
+
+# Eine Probe vom Sensorchip, es gilt die mittlere der letzten fünfzehn. Während ein Test läuft, kommt keine dazu: So sind alle Werte im
+# Leerlauf gemessen und lassen sich vergleichen.
+function Update-ChipVolt {
+    $v = $Script:Volt
+    if ($null -eq $v.brett) { return }
+    $namen = @($v.brett.Keys | Sort-Object)
+    $werte = [IntelSpannung]::ChipLesen([int[]]@(foreach ($n in $namen) { $v.brett[$n][0] }))
+    if ($null -eq $werte) { return }
+    for ($i = 0; $i -lt $namen.Count; $i++) {
+        $n = $namen[$i]
+        $volt = [int]$werte[$i] * [int]$v.brett[$n][1] * [double]$v.brett[$n][2] / 1000.0
+        if ($volt -lt 0.4 -or $volt -gt 2.2) { continue }
+        $proben = @(@($v.proben[$n]) + $volt | Where-Object { $null -ne $_ } | Select-Object -Last 15)
+        $v.proben[$n] = $proben
+        $sortiert = @($proben | Sort-Object)
+        $v.gemessen[$n] = [Math]::Round([double]$sortiert[[int][Math]::Floor($sortiert.Count / 2)], 3)
+    }
+}
+
+function Step-Volt {
+    $v = $Script:Volt
+    if ($null -eq $v.brett -or $Script:WachAktiv) { return }
+    try { Update-ChipVolt; $v.fehler = 0 } catch {
+        $v.fehler = [int]$v.fehler + 1
+        if ($v.fehler -lt 5) { return }
+        $v.brett = $null
+        if ($v.gemessen.Count -eq 0) { $v.chipGrund = Get-Grundmeldung $_ }
+        Write-Log 'warnung' ('Sensorchip: ' + (Get-Grundmeldung $_))
+    }
+}
+
+# Was gerade anliegt: vom Sensorchip gemessen oder vom Prozessor genannt
+function Get-LiveVolt {
+    $w = $Script:Volt.gemessen.Clone()
+    foreach ($k in @($Script:Volt.prozessor.Keys)) { $w[[string]$k] = $Script:Volt.prozessor[$k] }
+    return $w
+}
+
+# Steht eine Spannung auf Auto, bestimmt das Board den Wert. Dann gilt, was gerade anliegt, gerundet auf die Stufen im BIOS-Menü, in der
+# Mitte nach oben, denn der Chip misst eher zu wenig. Rückgabe: V je Spannung, was keinen Wert hat, fehlt
+function Get-AutoVolt($auto = $Script:Volt.auto, $gemessen = (Get-LiveVolt)) {
+    $w = @{}
+    $fest = $Script:AutoWerte[[string]$Script:Volt.board]
+    foreach ($k in @($auto)) {
+        if (-not $k) { continue }
+        if ($gemessen -is [hashtable] -and $null -ne $gemessen[$k]) { $stufe = [int]$Script:BiosStufen[$k] / 1000.0; $w[$k] = [Math]::Round([Math]::Floor([double]$gemessen[$k] / $stufe + 0.5001) * $stufe, 3) }
+        elseif ($fest -and $null -ne $fest[$k]) { $w[$k] = [double]$fest[$k] }
+    }
+    return $w
+}
+
+function Format-Auto($volt) {
+    if ($null -eq $volt) { return 'Auto' }
+    return ('Auto (' + (Format-Volt $volt) + ')')
+}
+
+function Format-VoltListe($werte) {
+    return (@(foreach ($s in @(Get-DiagnoseSchienen)) { if ($null -ne $werte[[string]$s.id]) { [string]$s.name + ' ' + (Format-Volt ([double]$werte[[string]$s.id])) } }) -join ', ')
+}
+
+# Gelesenes gilt vor Eingetragenem, und was im BIOS auf Auto steht, hat keinen eingestellten Wert. Ist etwas diesmal nicht lesbar, fällt es
+# weg: Es könnte veraltet sein. NGU, D2D und die Spannungen gelten seit dem letzten Start von Windows, also auch für die Tests seitdem.
+function Set-GeleseneVolt {
+    $v = $Script:Volt
+    $v.gelesen = @{}; $v.quelle = @{}
+    foreach ($k in @($v.biosVolt.Keys)) { $v.gelesen[[string]$k] = $v.biosVolt[$k]; $v.quelle[[string]$k] = 'bios' }
+    foreach ($k in @($v.riegel.Keys)) { $v.gelesen[[string]$k] = $v.riegel[$k]; $v.quelle[[string]$k] = 'riegel' }
+    if ($null -eq $Script:Buch) { return }
+    $alt = $Script:Buch.spannungen
+    $neu = @{}
+    foreach ($k in @($alt.Keys)) { if (@($Script:Buch.gelesen) -notcontains [string]$k -and @($v.auto) -notcontains [string]$k) { $neu[[string]$k] = $alt[$k] } }
+    foreach ($k in @($v.gelesen.Keys)) { $neu[[string]$k] = $v.gelesen[$k] }
+    $namen = @($v.gelesen.Keys | ForEach-Object { [string]$_ } | Sort-Object)
+    $anders = ($alt.Count -ne $neu.Count -or ($namen -join ',') -ne ((@($Script:Buch.gelesen) | Sort-Object) -join ','))
+    foreach ($k in @($neu.Keys)) { if ($null -eq $alt[$k] -or [Math]::Abs([double]$alt[$k] - [double]$neu[$k]) -gt 0.0005) { $anders = $true } }
+    if ($v.gelesen.Count -gt 0 -and (Update-BuchSeitStart (Get-BuchGelesen $neu))) { $anders = $true }
+    if (-not $anders) { return }
+    $Script:Buch.gelesen = $namen
+    $Script:Buch.spannungen = $neu
+    Save-Laufbuch
+}
+
+# Was eine Einstellung im Laufbuch davon weiß
+function Get-BuchGelesen($spannungen) {
+    $w = @{ spannungen = $spannungen }
+    if ($Script:Volt.bios) {
+        $w.auto = @($Script:Volt.auto)
+        foreach ($k in @('ngu', 'd2d')) { if ([int]$Script:Volt.bios[$k] -gt 0) { $w[$k] = [int]$Script:Volt.bios[$k] } }
+    }
+    return $w
+}
+
+# Passt, was gelesen ist, zu dem, was gleich gemessen werden soll? auto: Diese Spannungen sollen auf Auto stehen. Ist der Wert bekannt, der
+# dort anlag, darf er stattdessen auch fest eingestellt sein. Rückgabe: leer oder der Widerspruch.
+function Get-VoltWiderspruch($soll, $auto = @()) {
+    foreach ($k in @($Script:Volt.gelesen.Keys | Sort-Object)) {
+        $ist = [double]$Script:Volt.gelesen[$k]
+        $satz = (Get-SchienenName $k) + $(if ([string]$Script:Volt.quelle[$k] -eq 'riegel') { ' steht laut RAM-Riegel auf ' } else { ' steht im BIOS auf ' }) + (Format-Volt $ist) + ', nicht auf '
+        if (@($auto) -contains [string]$k) { if ($null -eq $soll[$k] -or [Math]::Abs($ist - [double]$soll[$k]) -gt 0.0101) { return ($satz + 'Auto.') } }
+        elseif ($null -ne $soll[$k] -and [Math]::Abs($ist - [double]$soll[$k]) -gt 0.0026) { return ($satz + (Format-Volt ([double]$soll[$k])) + '.') }
+    }
+    foreach ($k in @($Script:Volt.auto)) { if ($k -and $null -ne $soll[$k] -and @($auto) -notcontains $k) { return ((Get-SchienenName $k) + ' steht im BIOS auf Auto, nicht auf ' + (Format-Volt ([double]$soll[$k])) + '.') } }
+    return ''
+}
+
 # ============================================================== Riegel und Speicherkanal eines Fehlers (Intel)
 
 # Riegel laut Windows. controller: der Speichercontroller, an dem der Steckplatz hängt, -1 wenn der Name ihn nicht verrät. Windows
 # nennt ihn oft direkt („Controller1-DIMM1“), sonst steht der Buchstabe des Kanals da: A gehört zu Controller 0, B zu 1. Gibt es
 # Buchstaben bis D, sind es A und B sowie C und D.
+# Manche Boards nennen für alle Riegel denselben Controller („Controller0-ChannelA-DIMM1“ und „Controller0-ChannelB-DIMM1“), obwohl
+# jeder an seinem eigenen hängt. Sind beide Controller belegt, gilt dann der Buchstabe, vermerkt als angenommen.
 function Get-RiegelListe {
     if ($null -ne $Script:RiegelListe) { return $Script:RiegelListe }
     $roh = @()
@@ -4706,8 +5748,37 @@ function Get-RiegelListe {
         if ($weit) { $i = [int][Math]::Floor($i / 2) }
         $x.controller = $i
     }
+    if ($liste.Count -gt 1 -and [int]$liste[0].controller -ge 0 -and @($liste | Where-Object { [int]$_.controller -ne [int]$liste[0].controller }).Count -eq 0) {
+        $beide = Test-BeideController
+        if ($null -eq $beide) {
+            # Noch kein Zugriff auf den Speichercontroller: Dann bleibt es offen, bis er da ist.
+            foreach ($x in $liste) { $x.controller = -1 }
+            return $liste
+        }
+        if ($beide) { Set-RiegelNachKanal $liste $weit }
+    }
     $Script:RiegelListe = $liste
     return $liste
+}
+
+# Hängt an beiden Speichercontrollern ein Riegel? Nur dann haben beide eigene Laufzeiten (RTL). $null, wenn sie nicht lesbar sind.
+function Test-BeideController {
+    try {
+        $null = Get-IntelSpeicher
+        $rtl = @((ConvertTo-Tabelle ([IntelSpeicher]::Weitere())).rtl)
+    } catch { return $null }
+    return ((@($rtl[0]).Count + @($rtl[1]).Count) -gt 0 -and (@($rtl[2]).Count + @($rtl[3]).Count) -gt 0)
+}
+
+function Set-RiegelNachKanal($liste, [bool]$weit) {
+    $nennt = [int]$liste[0].controller
+    $nach = @(foreach ($x in $liste) { $i = -1; if ($x.buchstabe) { $i = 'ABCD'.IndexOf([string]$x.buchstabe); if ($weit) { $i = [int][Math]::Floor($i / 2) } }; $i })
+    $klar = ($nach -notcontains -1 -and $nach -contains 0 -and $nach -contains 1)
+    for ($i = 0; $i -lt $liste.Count; $i++) { $liste[$i].controller = -1; if ($klar) { $liste[$i].controller = $nach[$i]; $liste[$i].angenommen = $true } }
+    $text = 'Riegel: Windows nennt für alle den Controller ' + $nennt + ', belegt sind aber beide. '
+    if ($klar) { $text += 'Angenommen ist die Zuordnung nach dem Kanal: ' + (@($liste | ForEach-Object { [string]$_.steckplatz + ' an Controller ' + [int]$_.controller }) -join ', ') + '.' }
+    else { $text += 'Welcher Riegel wo hängt, verraten die Namen nicht.' }
+    Write-Log 'info' $text
 }
 
 function Format-Gb([double]$bytes) { return (($bytes / 1GB).ToString('0', $Script:Invariant) + ' GB') }
@@ -4723,7 +5794,7 @@ function Get-RiegelNamen {
 }
 
 # Warum sich Riegel hier gar nicht zuordnen lassen, sonst leer. Nur mit gleich viel Speicher an beiden Controllern wechseln sich die
-# Kanäle überall gleich ab, und mit einem einzigen Riegel gibt es nichts zuzuordnen.
+# Kanäle überall gleich ab, und mit einem einzigen Riegel gibt es nichts zuzuordnen. gemeinsam: Alle hängen an einem Controller.
 function Get-RiegelHindernis {
     $liste = @(Get-RiegelListe)
     if ($liste.Count -eq 0) { return 'anders' }
@@ -4734,7 +5805,7 @@ function Get-RiegelHindernis {
     }
     $je = @(0.0, 0.0)
     foreach ($x in $liste) { $je[[int]$x.controller] += [double]$x.bytes }
-    if ($je[0] -eq 0 -or $je[1] -eq 0) { return 'einer' }
+    if ($je[0] -eq 0 -or $je[1] -eq 0) { return 'gemeinsam' }
     if ($je[0] -ne $je[1]) { return 'ungleich' }
     return ''
 }
@@ -4743,13 +5814,15 @@ function Get-RiegelHindernis {
 # dauert ein bis zwei Sekunden. $null auf Prozessoren, bei denen das nicht geht.
 #   karte, teilkanal   siehe [IntelSpeicher]::Kanalkarte
 #   namen              Steckplätze an Controller 0 und 1
+#   angenommen         welcher Steckplatz an welchem Controller hängt, folgt nur aus dem Buchstaben des Kanals
 #   grund              warum es keine Zuordnung gibt, sonst leer
 function Get-Kanalkarte {
     if ($null -ne $Script:Kanalkarte) { return $Script:Kanalkarte }
     if (-not $Cpu.intel -or (Get-CpuModell) -ne 198 -or -not (Test-Path -LiteralPath $Pfade.DiagnoseExe)) { return $null }
-    $k = @{ karte = ''; teilkanal = $false; namen = @(Get-RiegelNamen); grund = (Get-RiegelHindernis) }
-    if (-not $k.grund) {
-        $text = 'Zuordnung der Adressen zu den Riegeln: '
+    $k = @{ karte = ''; teilkanal = $false; namen = @(Get-RiegelNamen); grund = (Get-RiegelHindernis); angenommen = (@(Get-RiegelListe | Where-Object { $_.angenommen }).Count -gt 0) }
+    $text = 'Zuordnung der Adressen zu den Riegeln: '
+    if ($k.grund) { Write-Log 'info' ($text + 'keine (' + $k.grund + ')') }
+    else {
         try {
             $null = Get-IntelSpeicher
             $r = ConvertTo-Tabelle ([IntelSpeicher]::Kanalkarte($Pfade.DiagnoseExe, 1024))
@@ -4772,7 +5845,7 @@ function Get-Kanalkarte {
 # Was davon zu einer Messung gespeichert wird
 function Get-KanalInfo($k) {
     if ($null -eq $k) { return $null }
-    return @{ namen = @($k.namen); teilkanal = [bool]$k.teilkanal; grund = [string]$k.grund; hinweis = '' }
+    return @{ namen = @($k.namen); teilkanal = [bool]$k.teilkanal; grund = [string]$k.grund; angenommen = [bool]$k.angenommen; hinweis = '' }
 }
 
 # Kanal einer Stelle des Testbereichs, 0 bis 3, -1 ohne Zuordnung. Bit 1 ist der Controller, Bit 0 der Teilkanal.
@@ -4807,7 +5880,7 @@ function Add-FehlerKanal($stand, $karte) {
     if ($stand.grosseSeiten -eq $true) { $f.kanal = Get-KanalVon $karte ([long]$f.stelle) }
     $f.kanalInfo = Get-KanalInfo $karte
     $f.riegel = Format-Kanal $f.kanalInfo $f.kanal
-    if (-not $f.riegel) { $f.kanalInfo.hinweis = Get-KanalHinweis $f.kanalInfo ($stand.grosseSeiten -eq $false) }
+    $f.kanalInfo.hinweis = Get-KanalHinweis $f.kanalInfo ($stand.grosseSeiten -eq $false)
 }
 
 # Ereignisse einer Stelle des Weges je Teilkanal, $null ohne Zuordnung
@@ -4930,16 +6003,17 @@ function Add-RiegelTipp($rat, $riegel) {
     foreach ($r in @($rat)) { if (@('dram_vddq', 'dram_vdd') -contains [string]$r.schiene -and -not $r.tipp) { $r.tipp = 'Lässt sich der Wert im BIOS je Riegel einstellen, genügt der Riegel in ' + $riegel.name + '. ASUS: „PMIC Voltages“ auf „By per PMIC“.' } }
 }
 
-# Warum es zu einer Messung keinen Riegel gibt und was sich tun lässt. Leer, wenn die Zuordnung da ist oder nichts zu tun ist.
+# Warum es zu einer Messung keinen Riegel gibt und was sich tun lässt, oder dass die Zuordnung nur angenommen ist. Sonst leer.
 # $klein: Das Prüfprogramm bekam keine großen Seiten.
 function Get-KanalHinweis($info, [bool]$klein) {
     if ($null -eq $info) { return '' }
     $grund = [string]$info.grund
     if (-not $grund -and $klein) { $grund = 'speicher' }
     switch ($grund) {
-        ''         { return '' }
+        ''         { if ($info.angenommen) { return 'Windows nennt für alle Steckplätze denselben Controller, deshalb gilt hier der Buchstabe des Kanals. Das ist nur angenommen: Vor einem Kauf ohne den verdächtigen Riegel messen. Sind die Fehler weg, war er es.' }; return '' }
         'einer'    { return '' }
-        'recht'    { return 'Zu welchem Riegel ein Fehler gehört, zeigt CoreStep nur mit großen Speicherseiten. Dafür fehlt deinem Windows-Konto das Recht „Sperren von Seiten im Speicher“. Es steht in secpol.msc unter „Lokale Richtlinien“ und „Zuweisen von Benutzerrechten“ und gilt nach dem nächsten Anmelden.' }
+        'gemeinsam' { return 'Alle Riegel hängen am selben Speichercontroller, deshalb lässt sich ein Fehler keinem einzelnen zuordnen. Bei zwei Riegeln gehört je einer an jeden Kanal, sonst fehlt die halbe Bandbreite. Welche Steckplätze das sind, steht im Handbuch des Boards.' }
+        'recht'    { return 'Zu welchem Riegel ein Fehler gehört, zeigt CoreStep nur mit großen Speicherseiten. Dafür fehlte bei diesem Test das Windows-Recht „Sperren von Seiten im Speicher“. Unter „Einrichtung“ lässt es sich eintragen, es gilt nach dem nächsten Ab- und Anmelden.' }
         'speicher' { return 'Zu welchem Riegel ein Fehler gehört, zeigt CoreStep nur mit großen Speicherseiten. Windows fand dafür nicht genug freien Speicher am Stück, nach einem Neustart klappt es eher.' }
         'unklar'   { return 'Der Riegel ließ sich diesmal nicht zuordnen, weil nebenher zu viel lief. Beim nächsten Start versucht es CoreStep noch einmal.' }
         'zugriff'  { return 'Zu welchem Riegel ein Fehler gehört, zeigt CoreStep nur mit Zugriff auf den Speichercontroller. Warum er fehlt, steht im Protokoll.' }
@@ -5687,6 +6761,8 @@ function Restore-LaufNachStart {
     $lauf = Read-Lauf
     if ($null -eq $lauf) { return }
     $Script:Lauf = $lauf
+    # Der Pfad stammt womöglich noch aus einem anderen Datenordner.
+    if ($lauf.logDatei) { $lauf.logDatei = Join-Path $Pfade.Protokolle ([System.IO.Path]::GetFileName([string]$lauf.logDatei)) }
     Update-AlterLauf $lauf
     if ([string]$lauf.status -eq 'pausiert') { Reset-Volllast $lauf.volllast }
     if ($lauf.status -ne 'laeuft') { return }
@@ -7756,7 +8832,7 @@ function Update-RamStand {
         $ram.seitenGemeldet = $true
         if (-not $ram.intern) {
             $grund = 'Windows fand nicht genug zusammenhängenden freien Speicher, nach einem Neustart klappt es eher.'
-            if ([string]$stand.seitenGrund -eq 'recht') { $grund = 'Dafür fehlt das Recht „Sperren von Seiten im Speicher“.' }
+            if ([string]$stand.seitenGrund -eq 'recht') { $grund = 'Dafür fehlt das Windows-Recht „Sperren von Seiten im Speicher“. Unter „Einrichtung“ lässt es sich eintragen.' }
             Write-Ereignis 'info' ('RAM-Test mit normalen 4-KB-Seiten statt großen Seiten. ' + $grund)
         }
     }
@@ -8021,19 +9097,28 @@ function Get-FabricEingabe($anfrage) {
     }
 }
 
-# NGU- und D2D-Takt, wie das BIOS sie gesetzt hat. Das PawnIO-Modul dafür gibt es noch nicht signiert (Vorschlag 155 im
-# Projekt namazso/PawnIO.Modules). Liegt es signiert als IntelArrowLakeFabricClocks.bin im Ordner „werkzeuge“, liest
-# CoreStep beide Takte beim Start und vor jeder Messung; ohne die Datei bleibt es bei der Eingabe von Hand.
+# NGU- und D2D-Takt, wie das BIOS sie gesetzt hat. Sind sie dort fest eingestellt und ist die Fassung bekannt, stehen sie in dessen
+# gespeicherten Einstellungen (Update-BiosVolt). Bei „Auto“ kann sie nur die CPU nennen. Das PawnIO-Modul dafür gibt es noch nicht
+# signiert (Vorschlag 155 im Projekt namazso/PawnIO.Modules). Liegt es signiert als IntelArrowLakeFabricClocks.bin im Ordner
+# „werkzeuge“, liest CoreStep beide Takte beim Start und vor jeder Messung; ohne die Datei bleibt es bei der Eingabe von Hand.
+# volt: VccSA und VnnAON fürs Formular, sofern im BIOS lesbar, sonst 'auto'
 # D2D steht in Bit 6:0 der Antwort, NGU in Bit 15:8. Ein fester NGU-Wert gilt laut Intel unverändert (FSP, „NGU Ratio“).
 # 63 ist ein Platzhalter: NGU läuft dann dynamisch, und den Takt kann nur die Übertaktungs-Mailbox nennen (Befehl 0x10,
 # Domäne 7). Auf einem 270K Plus hat das Projekt Roch-CPU dort x21 gelesen, der Werkswert ist aber x30. Unter dem
 # Werkswert zählt die Mailbox deshalb nicht, und NGU bleibt offen: Der Werkswert wäre nur geraten.
 function Update-FabricBios {
-    if (-not $Cpu.intel -or -not (Test-Path -LiteralPath $Pfade.IntelFabric) -or (Get-CpuModell) -ne 198) { return }
+    if (-not $Cpu.intel -or (Get-CpuModell) -ne 198) { return }
+    $fest = $Script:Volt.bios
+    $modul = Test-Path -LiteralPath $Pfade.IntelFabric
+    if (-not $modul -and $null -eq $fest) { return }
     $alt = $Script:FabricBios
-    $bios = @{ ngu = $null; d2d = $null; fehler = ''; text = '' }
-    $gelesen = @()
-    try {
+    $bios = @{ ngu = $null; d2d = $null; fehler = ''; text = ''; volt = @{} }
+    foreach ($k in @('vccsa', 'vnnaon')) { if ([string]$Script:Volt.quelle[$k] -eq 'bios') { $bios.volt[$k] = $Script:Volt.gelesen[$k] } elseif (@($Script:Volt.auto) -contains $k) { $bios.volt[$k] = 'auto' } }
+    $gelesen = @{}
+    $auto = @()
+    if ($fest) { foreach ($x in @(@('ngu', 'NGU'), @('d2d', 'D2D'))) { if ([int]$fest[$x[0]] -gt 0) { $bios[$x[0]] = [int]$fest[$x[0]]; $gelesen[$x[0]] = $x[1] + ' x' + [int]$fest[$x[0]] } else { $auto += $x[1] } } }
+    if ($auto.Count -gt 0) { $bios.fehler = ($auto -join ' und ') + $(if ($auto.Count -gt 1) { ' stehen' } else { ' steht' }) + ' im BIOS auf Auto. Welcher Takt daraus wird, lässt sich nicht auslesen.' }
+    if ($modul -and ($null -eq $fest -or $auto.Count -gt 0)) { $bios.fehler = ''; $auto = @(); try {
         if (-not $Script:NativeOk) { throw ('Die nativen Hilfen fehlen: ' + $Script:NativeFehler) }
         if (-not (Test-PawnIo)) { throw 'PawnIO ist nicht installiert.' }
         $w = ConvertTo-Tabelle ([IntelFabric]::Lesen($Pfade.IntelFabric))
@@ -8051,21 +9136,24 @@ function Update-FabricBios {
         if ($w.NguFehler) { $offen += ('NGU (' + $w.NguFehler + ')') }
         elseif ($ngu -eq 63) { $offen += 'NGU (die CPU nennt keinen festen Wert)' }
         elseif ($ngu -lt 4 -or $ngu -gt 85) { $offen += 'NGU (keine gültige Antwort der CPU)' }
-        else { $bios.ngu = $ngu; $gelesen += ('NGU x' + $ngu + ' (' + [Math]::Round($ngu * [double]$w.Referenz / 1000) + ' MHz)') }
+        else { $bios.ngu = $ngu; $gelesen.ngu = 'NGU x' + $ngu + ' (' + [Math]::Round($ngu * [double]$w.Referenz / 1000) + ' MHz)' }
         $d2d = [int]([long]$w.D2dAntwort -band 0x7F)
         if ($w.D2dFehler) { $offen += ('D2D (' + $w.D2dFehler + ')') }
         elseif ($d2d -lt 15 -or $d2d -gt 40) { $offen += 'D2D (keine gültige Antwort der CPU)' }
-        else { $bios.d2d = $d2d; $gelesen += ('D2D x' + $d2d + ' (' + [Math]::Round($d2d * [double]$w.Referenz / 1000) + ' MHz)') }
+        else { $bios.d2d = $d2d; $gelesen.d2d = 'D2D x' + $d2d + ' (' + [Math]::Round($d2d * [double]$w.Referenz / 1000) + ' MHz)' }
         if ($offen.Count -gt 0) { $bios.fehler = 'Nicht auslesbar: ' + ($offen -join ', ') + '.' }
     } catch {
         $bios.fehler = 'Das Auslesen ging nicht: ' + (Get-Grundmeldung $_)
+    } }
+    $bios.text = @(foreach ($k in @('ngu', 'd2d')) { if ($gelesen[$k]) { $gelesen[$k] } }) -join ', '
+    if ($alt -and $alt.text -eq $bios.text -and $alt.fehler -eq $bios.fehler) {
+        if ([string]$alt.volt.vccsa -ne [string]$bios.volt.vccsa -or [string]$alt.volt.vnnaon -ne [string]$bios.volt.vnnaon) { $alt.volt = $bios.volt; $Script:FabricVersion++ }
+        return
     }
-    $bios.text = $gelesen -join ', '
-    if ($alt -and $alt.text -eq $bios.text -and $alt.fehler -eq $bios.fehler) { return }
     # Beide Takte ändern sich erst mit einem Neustart: Fehlt jetzt einer, der schon gelesen ist, gilt der frühere Stand weiter.
     if ($alt -and (($null -ne $alt.ngu -and $null -eq $bios.ngu) -or ($null -ne $alt.d2d -and $null -eq $bios.d2d))) { Write-Log 'warnung' ('NGU und D2D: ' + $bios.fehler); return }
     if ($bios.text) { Write-Ereignis 'info' ('NGU und D2D: Laut BIOS ' + $bios.text + '.') }
-    if ($bios.fehler) { Write-Ereignis 'warnung' ('NGU und D2D: ' + $bios.fehler) }
+    if ($bios.fehler) { Write-Ereignis $(if ($auto.Count -gt 0) { 'info' } else { 'warnung' }) ('NGU und D2D: ' + $bios.fehler) }
     $Script:FabricBios = $bios
     $Script:FabricVersion++
 }
@@ -8080,8 +9168,10 @@ function Get-FabricMessLp {
 
 function Format-FabricEingabe($e) {
     $text = 'NGU x' + $e.ngu + ', D2D x' + $e.d2d
-    if ($null -ne $e.vccsa) { $text += ', VccSA ' + ([double]$e.vccsa).ToString('0.000', $Script:Deutsch) + ' V' }
-    if ($null -ne $e.vnnaon) { $text += ', VnnAON ' + ([double]$e.vnnaon).ToString('0.000', $Script:Deutsch) + ' V' }
+    foreach ($x in @(@('vccsa', 'VccSA'), @('vnnaon', 'VnnAON'))) {
+        if ($null -ne $e[$x[0]]) { $text += ', ' + $x[1] + ' ' + (Format-Volt $e[$x[0]]) }
+        elseif ($e.autoVolt -is [hashtable] -and $null -ne $e.autoVolt[$x[0]]) { $text += ', ' + $x[1] + ' ' + (Format-Auto $e.autoVolt[$x[0]]) }
+    }
     return $text
 }
 
@@ -8110,11 +9200,15 @@ function Start-FabricMessung($anfrage) {
     if ($Script:KernJob) { throw 'Während der Kernmessung ist keine Messung möglich.' }
     if ($Script:KompProzess) { throw 'Die Komponenten werden gerade installiert.' }
     if (-not (Test-Path -LiteralPath $Pfade.MessungExe)) { throw 'ZenStep-Speichermessung.exe fehlt im Ordner „werkzeuge“ des Programmordners.' }
-    # Ausgelesene Takte gelten immer; aus dem Formular kommt nur, was CoreStep nicht lesen kann.
+    # Ausgelesenes gilt immer; aus dem Formular kommt nur, was CoreStep nicht lesen kann.
     Update-FabricBios
-    if ($Script:FabricBios) { foreach ($takt in @('ngu', 'd2d')) { if ($null -ne $Script:FabricBios[$takt]) { $anfrage[$takt] = $Script:FabricBios[$takt] } } }
+    if ($Script:FabricBios) {
+        foreach ($takt in @('ngu', 'd2d')) { if ($null -ne $Script:FabricBios[$takt]) { $anfrage[$takt] = $Script:FabricBios[$takt] } }
+        foreach ($k in @('vccsa', 'vnnaon')) { $volt = $Script:FabricBios.volt[$k]; if ($null -ne $volt) { $anfrage[$k] = $(if ([string]$volt -eq 'auto') { $null } else { $volt }) } }
+    }
     $eingabe = Get-FabricEingabe $anfrage
-    if ($Script:Buch) { Update-BuchSeitStart @{ ngu = $eingabe.ngu; d2d = $eingabe.d2d }; Update-BuchSpannungen @{ vccsa = $eingabe.vccsa; vnnaon = $eingabe.vnnaon } }
+    if ($Script:FabricBios) { $live = Get-AutoVolt; $eingabe.autoVolt = @{}; foreach ($k in @('vccsa', 'vnnaon')) { if ($null -ne $live[$k]) { $eingabe.autoVolt[$k] = $live[$k] } } }
+    if ($Script:Buch) { $null = Update-BuchSeitStart @{ ngu = $eingabe.ngu; d2d = $eingabe.d2d }; Update-BuchSpannungen @{ vccsa = $eingabe.vccsa; vnnaon = $eingabe.vnnaon } }
     $stufe = Get-FabricStufe $anfrage.stufe
     if ($stufe.zyklen -gt 0) {
         Update-Voraussetzungen -Erzwingen
@@ -8678,12 +9772,13 @@ $Script:DiagnoseArten = @('lesen', 'befehl', 'schreiben', 'befehl', 'befehl', 'b
 # Reihenfolge des Weges. Kern, Ring und Fabric stehen vorn: Sind sie gestört, verfälschen sie auch alles dahinter.
 $Script:DiagnoseStellen = @('kern', 'ring', 'fabric', 'controller', 'befehl', 'schreiben', 'lesen', 'zellen')
 
+# Immer eine gerade Zahl von Runden, denn nur jede zweite läuft mit Last.
 function Get-DiagnoseStufe($wert) {
     switch ([string]$wert) {
-        'gruendlich' { return @{ stufe = 'gruendlich'; runden = 8; minuten = 48 } }
-        'lang'       { return @{ stufe = 'lang'; runden = 20; minuten = 120 } }
+        'gruendlich' { return @{ stufe = 'gruendlich'; runden = 20; minuten = 120 } }
+        'lang'       { return @{ stufe = 'lang'; runden = 40; minuten = 240 } }
     }
-    return @{ stufe = 'kurz'; runden = 2; minuten = 12 }
+    return @{ stufe = 'kurz'; runden = 4; minuten = 30 }
 }
 
 function Get-DiagnosePlattform {
@@ -8757,7 +9852,7 @@ function Get-DiagnoseSchienen {
         $liste += New-DiagnoseSchiene 'vccsa' 'VccSA' 'System Agent' 'Digitaler Teil des Speichercontrollers. Bei Core Ultra 200S auch NGU und NPU.' 25 'Intel erlaubt mit 200S Boost bis 1,20 V. Nicht über 1,35 V.'
         $liste += New-DiagnoseSchiene 'vdd2' 'VDD2' 'Memory Controller, VDD2' 'Analoger Teil des Speichercontrollers: Empfänger beim Lesen, Befehle und Takt. Aus ihr entsteht auch VccDDQ.' 20 'Intel erlaubt mit 200S Boost bis 1,40 V. Nicht über 1,50 V.'
         if ((Get-DiagnoseDdr) -ge 5) {
-            $liste += New-DiagnoseSchiene 'vccddq' 'VccDDQ' 'VDDQ TX, IVR Transmitter VDDQ' 'Sender im Speichercontroller: treibt beim Schreiben die Datenleitungen. Ein interner Regler macht sie aus VDD2.' 20 'Nicht über VDD2 und nicht über 1,45 V.'
+            $liste += New-DiagnoseSchiene 'vccddq' 'VccDDQ' 'VDDQ TX, IVR Transmitter VDDQ' 'Sender im Speichercontroller: treibt beim Schreiben die Datenleitungen. Ein interner Regler macht sie aus VDD2.' 20 'Nicht über VDD2 und nicht über 1,45 V.' $(if ($plattform -eq 'arrowlake') { 'ASUS: dazu „VccDdqControl Bypass“ auf Disabled.' } else { '' })
         }
         if ($plattform -eq 'arrowlake') {
             $liste += New-DiagnoseSchiene 'vccclk' 'VccCLK' 'VccCLK' 'Eigener Regler der RAM-Schnittstelle im Prozessor, die genaue Aufgabe nennt Intel nicht. Zusammen mit VccIOG angehoben half er im Livetest mit DDR5-8200 gegen Rechenfehler unter Volllast. Einzelne falsche Bits beim Lesen kamen trotzdem wieder.' 20 'Keine Grenze von Intel. Nutzer berichten von etwa 1,10 bis 1,20 V.' 'ASUS: dazu „VccClkControl Bypass“ auf Disabled, sonst greift der eigene Wert womöglich nicht.'
@@ -8859,12 +9954,12 @@ function Expand-DiagnoseRat($rat) {
     return $liste
 }
 
-# Spannungen, die ZenStep auf AMD ohnehin liest. Bei Intel gibt es dafür keinen Weg, dort gilt, was der Nutzer eingetragen hat.
-function Get-DiagnoseSpannungen {
+# Eingestellte Spannungen. Auf AMD liest ZenStep sie ohnehin, bei Intel kommen sie aus den Riegeln und dem BIOS (Initialize-Volt), und was
+# dort nicht lesbar ist, vom Nutzer. $speicher: was Get-SpeicherInfo schon gelesen hat, sonst wird es hier gelesen
+function Get-DiagnoseSpannungen($speicher = $null) {
     $werte = @{}
     if ($Cpu.intel) { if ($Script:Buch) { foreach ($k in @($Script:Buch.spannungen.Keys)) { $werte[$k] = $Script:Buch.spannungen[$k] } }; return $werte }
-    $speicher = $null
-    try { $speicher = (Get-SpeicherInfo).speicher } catch { return $werte }
+    if ($null -eq $speicher) { try { $speicher = (Get-SpeicherInfo).speicher } catch { return $werte } }
     if ($null -eq $speicher) { return $werte }
     $felder = @{ vsoc = $speicher.VDDCR_SOC; vddp = $speicher.CLDO_VDDP; vddg_iod = $speicher.CLDO_VDDG_IOD; vddg_ccd = $speicher.CLDO_VDDG_CCD }
     if ($speicher.aod) {
@@ -9379,8 +10474,9 @@ function Add-DiagnoseAbsturz($befund, [int]$abschnitt) {
 
 # ---------------------------------------------------------------- Gegenprobe
 
-# Was der Nutzer seit der letzten Messung geändert hat. Spannungen in Volt, der RAM-Takt in MT/s, alles andere als Text.
-function Get-DiagnoseAenderung($anfrage) {
+# Was der Nutzer seit der letzten Messung geändert hat. Spannungen in Volt, der RAM-Takt in MT/s, alles andere als Text. auto: was davon im
+# BIOS auf Auto steht oder stand. In von und nach steht dann, was dabei anlag, oder null.
+function Get-DiagnoseAenderung($anfrage, $vorher = $null) {
     if ($null -eq $anfrage) { return $null }
     $was = [string]$anfrage.was
     $text = ([string]$anfrage.text).Trim()
@@ -9388,10 +10484,16 @@ function Get-DiagnoseAenderung($anfrage) {
     $a = @{ was = $was; name = ''; von = $null; nach = $null; einheit = ''; text = $text }
     foreach ($s in @(Get-DiagnoseSchienen)) { if ([string]$s.id -eq $was) { $a.name = [string]$s.name; $a.einheit = 'V' } }
     if ($a.einheit -eq 'V') {
-        $a.von = Get-FabricSpannung $anfrage.von $a.name
-        $a.nach = Get-FabricSpannung $anfrage.nach $a.name
-        if ($null -eq $a.von -or $null -eq $a.nach) { throw ('Bitte den alten und den neuen Wert für ' + $a.name + ' eintragen.') }
-        if ($a.von -eq $a.nach) { throw 'Alter und neuer Wert sind gleich.' }
+        $a.auto = @()
+        foreach ($k in @('von', 'nach')) {
+            if (([string]$anfrage[$k]).Trim() -eq 'auto') { $a.auto += $k; continue }
+            $a[$k] = Get-FabricSpannung $anfrage[$k] $a.name
+            if ($null -eq $a[$k]) { throw ('Bitte den alten und den neuen Wert für ' + $a.name + ' eintragen, oder „Auto“.') }
+        }
+        if ($a.auto.Count -eq 2 -or ($a.auto.Count -eq 0 -and $a.von -eq $a.nach)) { throw 'Alter und neuer Wert sind gleich.' }
+        # Was auf Auto anlag: bei der Messung davor, bei der Suche nach der Reserve steht es dabei
+        if ($a.auto -contains 'nach') { $a.nach = (Get-AutoVolt)[$was] }
+        if ($a.auto -contains 'von') { if ($null -ne $anfrage.wert) { $a.von = [double]$anfrage.wert } elseif ($vorher -and $vorher.autoVolt -is [hashtable]) { $a.von = $vorher.autoVolt[$was] } }
         return $a
     }
     switch ($was) {
@@ -9413,7 +10515,10 @@ function Get-DiagnoseAenderung($anfrage) {
 
 function Format-DiagnoseAenderung($a) {
     if ($null -eq $a) { return '' }
-    if ([string]$a.einheit -eq 'V') { return ([string]$a.name + ' ' + ([double]$a.von).ToString('0.000', $Script:Deutsch) + ' auf ' + ([double]$a.nach).ToString('0.000', $Script:Deutsch) + ' V') }
+    if ([string]$a.einheit -eq 'V') {
+        if ($null -ne $a.von -and $null -ne $a.nach -and @(@($a.auto) | Where-Object { $_ }).Count -eq 0) { return ([string]$a.name + ' ' + ([double]$a.von).ToString('0.000', $Script:Deutsch) + ' auf ' + (Format-Volt $a.nach)) }
+        return ([string]$a.name + ' ' + (@(foreach ($k in @('von', 'nach')) { if ($null -eq $a[$k] -or @($a.auto) -contains $k) { Format-Auto $a[$k] } else { Format-Volt $a[$k] } }) -join ' auf '))
+    }
     if ([string]$a.einheit -eq 'MT/s') { return ([string]$a.name + ' ' + [int]$a.von + ' auf ' + [int]$a.nach + ' MT/s') }
     if ($a.text) { return ([string]$a.name + ': ' + [string]$a.text) }
     return [string]$a.name
@@ -9460,7 +10565,11 @@ function Get-DiagnoseVergleich($vorher, $nachher, $aenderung) {
     $schlechter = @($zeilen | Where-Object { $_.urteil -eq 'schlechter' })
     $v = @{ mit = [string]$vorher.id; zeilen = $zeilen; urteil = 'unklar'; satz = ''; text = '' }
     $hoch = $null
-    if ($aenderung -and [string]$aenderung.einheit -eq 'V') { $hoch = ([double]$aenderung.nach -gt [double]$aenderung.von) }
+    if ($aenderung -and [string]$aenderung.einheit -eq 'V' -and $null -ne $aenderung.von -and $null -ne $aenderung.nach) {
+        # Bei Auto steht dort ein gerundeter Messwert: Unter 10 mV Abstand ist nicht sicher, in welche Richtung es ging.
+        $um = [double]$aenderung.nach - [double]$aenderung.von
+        if (@(@($aenderung.auto) | Where-Object { $_ }).Count -eq 0 -or [Math]::Abs($um) -gt 0.0101) { $hoch = ($um -gt 0) }
+    }
     if ([string]$nachher.ergebnis -eq 'absturz' -and [string]$vorher.ergebnis -ne 'absturz') {
         $v.urteil = 'schlechter'; $v.satz = 'Mit der Änderung stürzte der PC ab'; $v.text = 'Zurück auf den alten Wert.'
         return $v
@@ -9503,7 +10612,7 @@ function Get-DiagnoseVergleich($vorher, $nachher, $aenderung) {
         if ($n1 -gt 0 -and $n2 -eq 0) {
             # So lange müsste es ohne Fehler laufen, bis Zufall unter 5 % liegt.
             $minuten = [int][Math]::Ceiling((Get-DiagnoseZeit $a) * ([Math]::Pow(0.05, -1.0 / $n1) - 1) / 60)
-            if ($minuten -le 120) { $v.text += (' Bleibt es ' + $minuten + ' min ohne Fehler, ist es ein klares Ergebnis.') }
+            if ($minuten -le (Get-DiagnoseStufe 'lang').minuten) { $v.text += (' Bleibt es ' + (Format-Dauer ($minuten * 60)) + ' ohne Fehler, ist es ein klares Ergebnis.') }
             else { $v.text += ' Besser beide Messungen mit der Dauer „Gründlich“ oder „Lang“ wiederholen.' }
         } else { $v.text += ' Mit der Dauer „Gründlich“ oder „Lang“ wiederholen.' }
     }
@@ -9540,8 +10649,9 @@ function Get-DiagnoseLastLps {
 # Drittel in Runden von 4 min.
 function Get-DiagnosePlan($stufe, $last) {
     if ($null -eq $last -or -not $last.allein) { return @{ minuten = [int]$stufe.minuten; runden = [int]$stufe.runden; nachlauf = 0 } }
-    if ([int]$last.teil -eq 2) { $eigene = [int]([int]$stufe.minuten / 2); $runden = [Math]::Max(2, [int]($eigene / 6)) }
-    else { $eigene = [int]([int]$stufe.minuten / 3); $runden = [int]($eigene / 4) }
+    if ([int]$last.teil -eq 2) { $eigene = [int]([int]$stufe.minuten / 2); $jeRunde = 6 }
+    else { $eigene = [int]([int]$stufe.minuten / 3); $jeRunde = 4 }
+    $runden = 2 * [Math]::Max(1, [int][Math]::Floor($eigene / $jeRunde / 2))
     return @{ minuten = $eigene; runden = $runden; nachlauf = ([int]$stufe.minuten - $eigene) * 60 }
 }
 
@@ -9786,10 +10896,20 @@ function Start-Diagnose($anfrage) {
         $vorher = Get-DiagnoseEintrag $vergleich
         if ($null -eq $vorher) { throw 'Die Messung, mit der verglichen werden soll, steht nicht mehr im Verlauf.' }
     }
+    if ($Script:Volt.riegel.Count -gt 0) { Update-RamVolt }
+    if ($Script:Volt.prozessor.Count -gt 0) { Update-ProzessorVolt }
     if ($vergleich -or $anfrage.reserve) {
-        $aenderung = Get-DiagnoseAenderung $anfrage.aenderung
+        $aenderung = Get-DiagnoseAenderung $anfrage.aenderung $vorher
         if ($null -eq $aenderung -and $vergleich) { throw 'Bitte auswählen, was geändert wurde.' }
-        if ($aenderung -and [string]$aenderung.einheit -eq 'V') { $neu = @{}; $neu[[string]$aenderung.was] = $aenderung.nach; Update-BuchSpannungen $neu }
+        if ($aenderung -and [string]$aenderung.einheit -eq 'V') {
+            $neu = @{}; $jetztAuto = @()
+            if (@($aenderung.auto) -contains 'nach') { $jetztAuto = @([string]$aenderung.was) } else { $neu[[string]$aenderung.was] = $aenderung.nach }
+            $widerspruch = Get-VoltWiderspruch $neu $jetztAuto
+            if (-not $widerspruch) { $widerspruch = Get-VoltOhneWirkung $aenderung }
+            if ($widerspruch) { throw $widerspruch }
+            if ($neu.Count -gt 0) { Update-BuchSpannungen $neu }
+            elseif ($Cpu.intel -and $null -ne $Script:Buch.spannungen[[string]$aenderung.was]) { $rest = $Script:Buch.spannungen.Clone(); $rest.Remove([string]$aenderung.was); Set-BuchSpannungen $rest }
+        }
     }
     $last = New-DiagnoseLast $vorher ([bool]$anfrage.allein) ([int]$anfrage.teil)
     $plan = Get-DiagnosePlan $stufe $last
@@ -9816,12 +10936,12 @@ function Start-Diagnose($anfrage) {
     $Script:DiagnoseJob = @{ prozess = $prozess; start = $jetzt; statusPfad = $statusPfad; stoppUm = $null; gelesenUm = $jetzt; wheaUm = $jetzt; merkerUm = $null; signatur = '' }
     $Script:Diagnose = @{
         id = $jetzt.ToString('yyyyMMdd-HHmmss'); zeit = Get-Zeitstempel; status = 'vorbereitung'; stufe = $stufe.stufe; runden = $plan.runden; minuten = $stufe.minuten
-        einstellung = $einstellung; spannungen = (Get-DiagnoseSpannungen); vergleichMit = $vergleich; aenderung = $aenderung; last = $last; training = (Update-RamTraining); reserve = [bool]$anfrage.reserve
+        einstellung = $einstellung; spannungen = (Get-DiagnoseSpannungen); auto = @($Script:Volt.auto); autoVolt = (Get-AutoVolt); vergleichMit = $vergleich; aenderung = $aenderung; last = $last; training = (Update-RamTraining); reserve = [bool]$anfrage.reserve
         stand = $null; whea = @(); spuren = (Get-DiagnoseSpuren); befund = $null; vergleich = $null; meldung = ''; beispiele = 0; kanal = (Get-KanalInfo $karte); faelle = @()
     }
     $Script:DiagnoseVersion++
     Write-DiagnoseMerker
-    $text = 'Diagnose (Beta) gestartet: ' + $stufe.minuten + ' min.'
+    $text = 'Diagnose (Beta) gestartet: ' + (Format-Dauer ($stufe.minuten * 60)) + '.'
     if ($vergleich) { $text += (' Gegenprobe: ' + (Format-DiagnoseAenderung $aenderung) + '.') }
     Write-Ereignis 'info' $text
     # Auch diese Zeit zählt für die Einstellung. Messungen mit gesenkter Spannung nicht, sie stehen bei „Reserve suchen“.
@@ -10019,7 +11139,7 @@ function Save-DiagnoseErgebnis {
     if ($ergebnis -eq 'fertig') { $ergebnis = 'ohne'; if (@($d.befund.stellen).Count -gt 0) { $ergebnis = 'befund' } }
     $eintrag = @{
         id = $d.id; zeit = $d.zeit; stufe = $d.stufe; minuten = $d.minuten; runden = $d.runden; ergebnis = $ergebnis; sekunden = $sekunden; stand = $d.stand; whea = @($d.whea)
-        spuren = $d.spuren; befund = $d.befund; einstellung = $d.einstellung; spannungen = $d.spannungen; vergleichMit = $d.vergleichMit; aenderung = $d.aenderung; vergleich = $null; meldung = $d.meldung; last = $d.last; training = [int]$d.training; kanal = $d.kanal; faelle = @($d.faelle)
+        spuren = $d.spuren; befund = $d.befund; einstellung = $d.einstellung; spannungen = $d.spannungen; auto = @($d.auto); autoVolt = $d.autoVolt; vergleichMit = $d.vergleichMit; aenderung = $d.aenderung; vergleich = $null; meldung = $d.meldung; last = $d.last; training = [int]$d.training; kanal = $d.kanal; faelle = @($d.faelle)
     }
     if ($Script:BuchTest -and [string]$Script:BuchTest.id -eq [string]$d.id) {
         if ($d.status -eq 'stoerung') { Clear-BuchTest } else { Complete-BuchTest (Get-ReserveZahl $eintrag) (Get-DiagnoseAusfaelle $eintrag) $sekunden }
@@ -10075,7 +11195,7 @@ function Write-DiagnoseMerker {
     if ($null -eq $d -or $null -eq $Script:DiagnoseJob) { return }
     $Script:DiagnoseJob.merkerUm = [DateTime]::Now
     $merker = @{ beginn = (Format-Zeit $Script:DiagnoseJob.start); herz = (Get-Zeitstempel) }
-    foreach ($name in @('id', 'zeit', 'stufe', 'runden', 'minuten', 'einstellung', 'spannungen', 'vergleichMit', 'aenderung', 'stand', 'whea', 'spuren', 'last', 'training', 'reserve', 'kanal', 'faelle')) { $merker[$name] = $d[$name] }
+    foreach ($name in @('id', 'zeit', 'stufe', 'runden', 'minuten', 'einstellung', 'spannungen', 'auto', 'autoVolt', 'vergleichMit', 'aenderung', 'stand', 'whea', 'spuren', 'last', 'training', 'reserve', 'kanal', 'faelle')) { $merker[$name] = $d[$name] }
     try { Write-Json $Pfade.DiagnoseLauf $merker } catch { }
 }
 
@@ -10111,7 +11231,7 @@ function Restore-DiagnoseNachStart {
     }
     $Script:Diagnose = @{
         id = [string]$m.id; zeit = [string]$m.zeit; status = $status; stufe = [string]$m.stufe; runden = [int]$m.runden; minuten = [int]$m.minuten
-        einstellung = $m.einstellung; spannungen = $m.spannungen; vergleichMit = [string]$m.vergleichMit; aenderung = $m.aenderung; last = $m.last; training = [int]$m.training; reserve = [bool]$m.reserve
+        einstellung = $m.einstellung; spannungen = $m.spannungen; auto = @(@($m.auto) | Where-Object { $_ }); autoVolt = $m.autoVolt; vergleichMit = [string]$m.vergleichMit; aenderung = $m.aenderung; last = $m.last; training = [int]$m.training; reserve = [bool]$m.reserve
         stand = $m.stand; whea = @($m.whea | Where-Object { $null -ne $_ }); spuren = $m.spuren; befund = $null; vergleich = $null; meldung = $meldung; beispiele = 0; kanal = $m.kanal; faelle = @($m.faelle | Where-Object { $null -ne $_ })
     }
     Save-DiagnoseErgebnis
@@ -10121,7 +11241,7 @@ function Get-DiagnoseInfo {
     $d = $Script:Diagnose
     if ($null -eq $d) { return $null }
     return @{
-        id = $d.id; zeit = $d.zeit; status = $d.status; stufe = $d.stufe; runden = $d.runden; minuten = $d.minuten; einstellung = $d.einstellung; spannungen = $d.spannungen
+        id = $d.id; zeit = $d.zeit; status = $d.status; stufe = $d.stufe; runden = $d.runden; minuten = $d.minuten; einstellung = $d.einstellung; spannungen = $d.spannungen; auto = @($d.auto); autoVolt = $d.autoVolt
         vergleichMit = $d.vergleichMit; aenderung = $d.aenderung; stand = $d.stand; whea = @($d.whea); spuren = $d.spuren; befund = $d.befund; vergleich = $d.vergleich; meldung = $d.meldung; last = $d.last; kanal = $d.kanal
         stoppt = ($null -ne $Script:DiagnoseJob -and $null -ne $Script:DiagnoseJob.stoppUm)
     }
@@ -10541,6 +11661,19 @@ function Save-Fehlschlaege {
     $Script:LaufBefund = $null
 }
 
+# Ordnet eine Liste nach der Zeit: Übernommene Einträge liegen sonst hinter allem, was schon da war.
+function Set-Zeitfolge($liste) {
+    $sortiert = @($liste.ToArray() | Sort-Object { [string]$_.zeit })
+    $liste.Clear()
+    foreach ($x in $sortiert) { [void]$liste.Add($x) }
+}
+
+# Woran ein Fehlschlag wiederzuerkennen ist: Lauf, Zeit auf die Sekunde und Kern
+function Get-FehlschlagKennung($f) {
+    $zeit = [string]$f.zeit
+    return ([string]$f.lauf + '|' + $zeit.Substring(0, [Math]::Min(19, $zeit.Length)) + '|' + $f.kern)
+}
+
 function Add-Fehlschlag($f) {
     $Script:Fehlschlaege.nummer = [int]$Script:Fehlschlaege.nummer + 1
     $f.id = [DateTime]::Now.ToString('yyyyMMddHHmmss') + '-' + $Script:Fehlschlaege.nummer
@@ -10554,7 +11687,7 @@ function Get-TestUmfeld {
     $u = @{ ramTakt = [int]$Script:RamTaktJetzt; ngu = $null; d2d = $null }
     if (-not $Cpu.intel) { return $u }
     if ($Script:FabricBios) { $u.ngu = $Script:FabricBios.ngu; $u.d2d = $Script:FabricBios.d2d }
-    elseif ((Test-FabricAktiv) -and $Script:Fabric.eingabe) { $u.ngu = $Script:Fabric.eingabe.ngu; $u.d2d = $Script:Fabric.eingabe.d2d }
+    if ((Test-FabricAktiv) -and $Script:Fabric.eingabe) { foreach ($takt in @('ngu', 'd2d')) { if ($null -eq $u[$takt]) { $u[$takt] = $Script:Fabric.eingabe[$takt] } } }
     if ($null -ne $u.ngu -and $null -ne $u.d2d) { return $u }
     $l = @(@((Read-Json $Pfade.Fabric).eintraege) | Where-Object { $null -ne $_ -and $null -ne $_.eingabe })
     if ($l.Count -gt 0) {
@@ -10789,7 +11922,7 @@ function Import-Fehlschlaege {
     $s = $Script:Fehlschlaege
     $bekannt = @($s.dateien).Count
     $da = @{}
-    foreach ($f in @($s.liste)) { $da[[string]$f.lauf + '|' + ([string]$f.zeit).Substring(0, [Math]::Min(19, ([string]$f.zeit).Length)) + '|' + $f.kern] = $true }
+    foreach ($f in @($s.liste)) { $da[(Get-FehlschlagKennung $f)] = $true }
     $neu = @()
     $lauf = $Script:Lauf
     $laufId = ''
@@ -10878,10 +12011,7 @@ function Import-Fehlschlaege {
     }
     foreach ($f in $neu) { Add-Fehlschlag $f }
     if ($neu.Count -gt 0) {
-        # Übernommene liegen vor allem, was schon gespeichert war: nach der Zeit ordnen.
-        $sortiert = @($s.liste.ToArray() | Sort-Object { [string]$_.zeit })
-        $s.liste.Clear()
-        foreach ($f in $sortiert) { [void]$s.liste.Add($f) }
+        Set-Zeitfolge $s.liste
         Write-Log 'info' ('Diagnose: ' + $neu.Count + ' Fehlschläge aus älteren Läufen übernommen.')
     }
     if ($neu.Count -gt 0 -or @($s.dateien).Count -ne $bekannt) { Save-Fehlschlaege }
@@ -11185,11 +12315,17 @@ function Expand-WegRat($rat) {
     return @(foreach ($r in @(Expand-DiagnoseRat $rat)) { $r.schritt = $(if ([int]$r.schritt -gt 0) { '+' + [int]$r.schritt + ' mV' } else { '' }); $r })
 }
 
+# Die Kernmessung zur Frage „Kern oder Weg zum RAM“. Ohne Fehler sind die Kerne damit nicht freigesprochen: Sie rechnet andere
+# Aufgaben, ohne RAM, und an einer Leistungsgrenze mit weniger Takt.
+function Get-KernmessungRat([string]$wen) {
+    return ('Kernmessung ' + $wen + ' starten: Sie rechnet ohne RAM. Findet sie Fehler, ist es ein Kern. Bleibt sie fehlerfrei, wird der Weg zum RAM wahrscheinlicher. Sicher ist das nicht: Mit schnellem RAM kann derselbe Kern mehr Spannung brauchen als ohne.')
+}
+
 # Was sich am Weg zum RAM der Reihe nach tun lässt, solange die genaue Stelle offen ist. $daten: Falsch waren Daten aus dem RAM und
 # keine Rechnung, dann zählen zuerst die Spannungen beim Lesen.
 function Get-RamWegRat([bool]$kernFrage, [bool]$daten = $false) {
     $rat = @()
-    if ($kernFrage) { $rat += @(Expand-CpuRat 'Zur Sicherheit die Kernmessung mit allen Kernen starten: dieselbe volle Last, aber ohne RAM. Bleibt sie fehlerfrei, sind die Kerne wahrscheinlich in Ordnung.') }
+    if ($kernFrage) { $rat += @(Expand-CpuRat (Get-KernmessungRat 'mit allen Kernen')) }
     $rat += @(Expand-CpuRat 'Links auf „Weg der Daten“ gehen und dort messen: So zeigt sich, ob Lesen, Schreiben oder Befehle gestört sind.')
     if ((Get-DiagnosePlattform) -eq 'arrowlake') {
         $rat += @(Expand-WegRat $(if ($daten) { @('dram_vddq', 'vdd2', 'vccclk', 'vcciog') } else { @('vccclk', 'vcciog') }))
@@ -11235,7 +12371,7 @@ function New-ProgrammStelle($liste) {
     $x.zahl = $liste.Count
     $x.staerke = 'Verdacht'
     $x.text = @('Das Prüfprogramm stürzte ab, während alle Kerne rechneten. Dafür reicht ein falsches Bit, und das kann von einem Kern oder aus dem RAM kommen.')
-    $x.rat = @(Expand-CpuRat 'Kernmessung mit allen Kernen starten: dieselbe volle Last, aber ohne RAM. Findet sie Fehler, ist es ein Kern. Bleibt sie fehlerfrei, wird der Weg zum RAM wahrscheinlicher.')
+    $x.rat = @(Expand-CpuRat (Get-KernmessungRat 'mit allen Kernen'))
     return $x
 }
 
@@ -11288,39 +12424,78 @@ function New-WaermeStelle($liste) {
     return $x
 }
 
-# Tag des letzten RAM-Tests, wenn er in den letzten 14 Tagen mindestens 20 Minuten lang ohne Fehler lief, sonst leer
-function Get-RamGut {
-    $daten = Read-Json $Pfade.RamTests
-    if (-not $daten -or -not $daten.laeufe) { return '' }
-    $l = @(@($daten.laeufe) | Where-Object { $null -ne $_ -and @('bestanden', 'fehler', 'absturz') -contains [string]$_.ergebnis })
-    if ($l.Count -eq 0 -or [string]$l[$l.Count - 1].ergebnis -ne 'bestanden' -or [double]$l[$l.Count - 1].sekunden -lt 1200) { return '' }
-    $zeit = ConvertFrom-Zeitstempel $l[$l.Count - 1].zeit
-    if ($zeit -and $zeit -gt [DateTime]::Now.AddDays(-14)) { return $zeit.ToString('dd.MM.', $Script:Invariant) }
-    return ''
-}
-
-# Hat zuletzt schon ein Test des RAM Fehler gefunden? Instabiler RAM verfälscht auch Programme und kann einen Kern schuldig
-# aussehen lassen.
-function Get-RamHinweis {
-    $ab = [DateTime]::Now.AddDays(-14)
-    $daten = Read-Json $Pfade.RamTests
-    if ($daten -and $daten.laeufe) {
-        $l = @(@($daten.laeufe) | Where-Object { $null -ne $_ -and @('bestanden', 'fehler') -contains [string]$_.ergebnis })
-        if ($l.Count -gt 0) {
-            $letzter = $l[$l.Count - 1]
-            $zeit = ConvertFrom-Zeitstempel $letzter.zeit
-            if ([string]$letzter.ergebnis -eq 'fehler' -and $zeit -and $zeit -gt $ab) { return ('Der letzte RAM-Test (' + $zeit.ToString('dd.MM.', $Script:Invariant) + ') fand Fehler. Instabiler RAM kann auch Fehler auslösen, die wie ein schwacher Kern aussehen. Zuerst den RAM stabil machen.') }
-        }
+# Was zuletzt über den RAM bekannt ist: der jüngste RAM-Test, Stresstest unter „NGU und D2D“ oder Lauf der Diagnose aus den letzten
+# 14 Tagen, der dazu etwas sagt. Verfälschte Daten zählen immer, ohne Fehler zählt es erst ab 20 Minuten. Der RAM-Takt muss passen:
+# Was bei 7200 hält, sagt nichts über 8200. Ist einer der beiden Takte unbekannt, zählt der Test trotzdem. $null, wenn nichts vorliegt.
+#   gut, zeit, sekunden, takt; quelle: ram, fabric oder diagnose
+function Get-RamBeleg([int]$ramTakt) {
+    $l = @()
+    foreach ($e in @((Read-Json $Pfade.RamTests).laeufe)) {
+        if ($null -eq $e) { continue }
+        $art = ''
+        if ([string]$e.ergebnis -eq 'fehler' -or [long]$e.fehler -gt 0) { $art = 'schlecht' }
+        elseif ([string]$e.ergebnis -eq 'absturz') { $art = 'absturz' }
+        elseif (@('bestanden', 'abgebrochen') -contains [string]$e.ergebnis -and [double]$e.sekunden -ge 1200) { $art = 'gut' }
+        if ($art) { $l += ,@{ quelle = 'ram'; art = $art; zeit = [string]$e.zeit; sekunden = [double]$e.sekunden; takt = (Get-EinstellungTakt $e.einstellung) } }
     }
     if ($Cpu.intel) {
-        $l = @(@((Read-Json $Pfade.Fabric).eintraege) | Where-Object { $null -ne $_ -and $null -ne $_.stabil -and @('stabil', 'datenfehler') -contains [string]$_.stabil.ergebnis })
-        if ($l.Count -gt 0) {
-            $letzter = $l[$l.Count - 1]
-            $zeit = ConvertFrom-Zeitstempel $letzter.zeit
-            if ([string]$letzter.stabil.ergebnis -eq 'datenfehler' -and $zeit -and $zeit -gt $ab) { return ('Der letzte Stresstest unter „NGU und D2D“ (' + $zeit.ToString('dd.MM.', $Script:Invariant) + ') fand verfälschte Daten im RAM. Das kann auch Fehler auslösen, die wie ein schwacher Kern aussehen. Zuerst den RAM stabil machen.') }
+        foreach ($e in @((Read-Json $Pfade.Fabric).eintraege)) {
+            if ($null -eq $e -or $null -eq $e.stabil) { continue }
+            $s = $e.stabil
+            # Jeder dritte Block ist ein RAM-Test. Die anderen beiden rechnen, ihre Fehler sagen nicht, ob es am RAM lag.
+            $lief = [Math]::Floor([int]$s.bestanden / 3) * [int](Get-FabricBloecke)[2].sekunden
+            $art = ''
+            if ([string]$s.ergebnis -eq 'datenfehler' -or @(@($s.wheaListe) | Where-Object { $_ -and [string]$_.ort -eq 'controller' }).Count -gt 0) { $art = 'schlecht' }
+            elseif ([string]$s.ergebnis -eq 'absturz') { $art = 'absturz' }
+            elseif ($lief -ge 1200) { $art = 'gut' }
+            if ($art) { $l += ,@{ quelle = 'fabric'; art = $art; zeit = [string]$e.zeit; sekunden = $lief; takt = [int]$e.ramTakt } }
         }
     }
-    return ''
+    foreach ($e in @(Read-DiagnoseLaeufe)) {
+        # Bei der Suche nach der Reserve ist eine Spannung mit Absicht gesenkt. last: Rechenfehler von y-cruncher unter Last, die Stelle
+        # ist dann offen.
+        if ($e.last -and $e.last.allein -and $e.aenderung) { continue }
+        $orte = @(@($e.befund.stellen) | Where-Object { $null -ne $_ -and [int]$_.ereignisse + [int]$_.whea -gt 0 } | ForEach-Object { [string]$_.id })
+        $lief = 0.0
+        if ($e.stand -and $e.stand.zeit) { $lief = (Get-DiagnoseZeit $e.stand) - (Get-DiagnoseZeit $e.stand 0) - (Get-DiagnoseZeit $e.stand 1) }
+        $art = ''
+        if (@($orte | Where-Object { @('lesen', 'schreiben', 'befehl', 'zellen', 'controller') -contains $_ }).Count -gt 0) { $art = 'schlecht' }
+        elseif ([string]$e.ergebnis -eq 'absturz') { $art = 'absturz' }
+        elseif ($orte -notcontains 'last' -and $lief -ge 1200) { $art = 'gut' }
+        if ($art) { $l += ,@{ quelle = 'diagnose'; art = $art; zeit = [string]$e.zeit; sekunden = $lief; takt = (Get-EinstellungTakt $e.einstellung) } }
+    }
+    $ab = [DateTime]::Now.AddDays(-14)
+    $sturz = $false
+    foreach ($x in @($l | Sort-Object { [string]$_.zeit } -Descending)) {
+        $zeit = ConvertFrom-Zeitstempel $x.zeit
+        if ($null -eq $zeit -or $zeit -lt $ab) { continue }
+        if ($ramTakt -gt 0 -and [int]$x.takt -gt 0 -and [Math]::Abs([int]$x.takt - $ramTakt) -gt 0.01 * $ramTakt) { continue }
+        # Nach einem Absturz ist offen, ob der RAM noch in Ordnung ist. Ein Fehler davor zählt weiter.
+        if ($x.art -eq 'absturz') { $sturz = $true; continue }
+        if ($x.art -eq 'gut' -and $sturz) { return $null }
+        return @{ gut = ($x.art -eq 'gut'); quelle = $x.quelle; zeit = $zeit; sekunden = $x.sekunden; takt = [int]$x.takt }
+    }
+    return $null
+}
+
+# RAM-Takt aus der gespeicherten Einstellung eines Tests in MT/s, 0 ohne Angabe
+function Get-EinstellungTakt($e) {
+    if ($null -eq $e) { return 0 }
+    if ($null -ne $e.mts) { return [int]$e.mts }
+    if ($null -ne $e.MCLK) { return [int][Math]::Round([double]$e.MCLK * 2) }
+    return 0
+}
+
+# „Der RAM-Test vom 30.12. mit 8200 MT/s lief 50 min ohne Fehler.“
+function Format-RamBeleg($b) {
+    $wann = $b.zeit.ToString('dd.MM.', $Script:Invariant)
+    if ([int]$b.takt -gt 0) { $wann += ' mit ' + [int]$b.takt + ' MT/s' }
+    $was = @{ ram = 'Der RAM-Test vom '; fabric = 'Der Stresstest unter „NGU und D2D“ vom '; diagnose = 'Die Diagnose vom ' }[[string]$b.quelle] + $wann
+    if (-not $b.gut) { return ($was + $(if ($b.quelle -eq 'ram') { ' fand Fehler.' } else { ' fand verfälschte Daten auf dem Weg zum RAM.' })) }
+    $dauer = Format-Dauer ([double]$b.sekunden)
+    if ($b.quelle -eq 'fabric') { return ($was + ' prüfte den RAM ' + $dauer + ' lang ohne Fehler.') }
+    if ($b.quelle -eq 'diagnose') { return ($was + ' prüfte den Weg zum RAM ' + $dauer + ' lang ohne Fehler.') }
+    return ($was + ' lief ' + $dauer + ' ohne Fehler.')
 }
 
 # Beschreibt, was ein Fehler war. $tests: in welchen Tests, aus Get-TestListe.
@@ -11350,7 +12525,8 @@ function Get-FehlerartText($fehler, [string]$tests = '') {
     return $satz
 }
 
-function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach) {
+# $beleg: was zuletzt über den RAM bekannt ist, aus Get-RamBeleg
+function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach, $beleg = $null) {
     $liste = @($liste)
     $name = Get-EinheitName $kern
     $letzter = $liste[$liste.Count - 1]
@@ -11456,8 +12632,7 @@ function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach) {
             $text += 'Der Test rechnet mit großem Speicher und fordert auch den Weg zum RAM. Ein einzelner Fehler verrät nicht, ob dieser Kern oder der RAM schuld ist.'
         }
         if ($x.zweifel) {
-            $guterRam = Get-RamGut
-            if ($guterRam) { $text += ('Der letzte RAM-Test (' + $guterRam + ') war fehlerfrei. Das macht den Kern etwas wahrscheinlicher, spricht den RAM aber nicht frei: y-cruncher findet auch Fehler, die ein RAM-Test übersieht.') }
+            if ($beleg -and $beleg.gut) { $text += ((Format-RamBeleg $beleg) + ' Das macht den Kern etwas wahrscheinlicher, spricht den RAM aber nicht frei: y-cruncher findet auch Fehler, die ein RAM-Test übersieht.') }
         }
     }
 
@@ -11478,9 +12653,9 @@ function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach) {
         $rat = @(@('Es bei ' + $x.danach + ' lassen, dieser Wert hat bestanden. Wer ' + $wertText + ' zurückwill, geht der Reihe nach vor:') + @($rat | Where-Object { $_ -isnot [hashtable] -or [string]$_.id -ne $statt }))
     }
     if ($x.zweifel) {
-        $ohne = ' Findet sie Fehler, ist es ein Kern. Bleibt sie fehlerfrei, wird der Weg zum RAM wahrscheinlicher. Sicher ist das nicht: Mit schnellem RAM kann derselbe Kern mehr Spannung brauchen als ohne.'
-        if ($last) { $rat = @('Kernmessung mit allen Kernen starten: dieselbe volle Last, aber ohne RAM.' + $ohne) + $rat }
-        else { $rat = @('Kernmessung für ' + $name + ' starten: Sie rechnet ohne RAM.' + $ohne) + $rat }
+        $wen = 'für ' + $name
+        if ($last) { $wen = 'mit allen Kernen' }
+        $rat = @(Get-KernmessungRat $wen) + $rat
     }
     $x.rat = @(Expand-CpuRat $rat)
     return $x
@@ -11598,9 +12773,14 @@ function Get-LaufBefund([string]$laufId) {
         foreach ($k in $ramKerne) { $je.Remove([string]$k) }
     }
 
+    # Was über den RAM bekannt ist, gilt für den ganzen Befund. Sonst stünde bei einem Kern „RAM in Ordnung“ und darunter „RAM fand Fehler“.
+    $ramTakt = 0
+    foreach ($f in $fehler) { if ($f.umfeld -and [int]$f.umfeld.ramTakt -gt 0) { $ramTakt = [int]$f.umfeld.ramTakt } }
+    $beleg = Get-RamBeleg $ramTakt
+
     # Versagt etwa die Hälfte aller geprüften Einheiten schon allein, liegt es nicht an einzelnen.
     $reihe = @($je.Keys | Sort-Object { @($je[$_]).Count } -Descending)
-    $kerne = @(foreach ($k in $reihe) { New-KernStelle ([int]$k) $je[$k] $lauf $rest $schwach })
+    $kerne = @(foreach ($k in $reihe) { New-KernStelle ([int]$k) $je[$k] $lauf $rest $schwach $beleg })
     $geprueft = [int]$Cpu.einheitenAnzahl
     if ($lauf) { $geprueft = @($lauf.kerne | Where-Object { $_.aktiv }).Count }
     if ($kerne.Count -ge 3 -and $kerne.Count -ge 0.4 * $geprueft) {
@@ -11646,7 +12826,7 @@ function Get-LaufBefund([string]$laufId) {
         if ($eigene -contains [int]$k) { continue }
         $liste = @($alle | Where-Object { $null -ne $_.kern -and [int]$_.kern -eq [int]$k -and [string]$_.phase -ne 'suche' -and (Get-TestProfil $_).ram })
         if ($liste.Count -eq 0) { continue }
-        $x = New-KernStelle ([int]$k) $liste $null $rest $schwach
+        $x = New-KernStelle ([int]$k) $liste $null $rest $schwach $beleg
         $seit = Get-BestandenSeit ([string]$liste[$liste.Count - 1].zeit) $schwach[$k]
         if ($seit) { $hinweise += ((Get-EinheitName ([int]$k)) + ' fiel früher auffallend oft aus, lief seitdem aber ' + $seit + ' ohne Fehler. Das ist wohl behoben.'); continue }
         $x.frueher = $true
@@ -11669,8 +12849,7 @@ function Get-LaufBefund([string]$laufId) {
         $satz += ', dazu fällt' + $bei + ' der Weg zum RAM auf'
     }
 
-    $ram = Get-RamHinweis
-    if ($ram -and $kerne.Count -gt 0) { $hinweise += $ram }
+    if ($beleg -and -not $beleg.gut -and $kerne.Count -gt 0) { $hinweise += ((Format-RamBeleg $beleg) + ' Instabiler RAM kann auch Fehler auslösen, die wie ein schwacher Kern aussehen. Zuerst den RAM stabil machen.') }
     # Lief danach etwas ohne Fehler durch, ist der Befund womöglich überholt.
     $danach = Get-BestandenDanach ([string]$letzter.zeit)
     if ($danach) { $hinweise += ('Danach lief es ' + $danach + ' ohne Fehler. Wurde inzwischen etwas geändert, ist dieser Befund überholt.') }
@@ -11735,10 +12914,10 @@ function Get-LaufSatz($stellen, $grenzen) {
 
 function Get-KernStufe($wert) {
     switch ([string]$wert) {
-        'gruendlich' { return @{ stufe = 'gruendlich'; runden = 4; minuten = 48 } }
-        'lang'       { return @{ stufe = 'lang'; runden = 10; minuten = 120 } }
+        'gruendlich' { return @{ stufe = 'gruendlich'; runden = 10; minuten = 120 } }
+        'lang'       { return @{ stufe = 'lang'; runden = 20; minuten = 240 } }
     }
-    return @{ stufe = 'kurz'; runden = 2; minuten = 12 }
+    return @{ stufe = 'kurz'; runden = 3; minuten = 30 }
 }
 
 # Werte, mit denen gerade gerechnet wird, soweit sie lesbar sind: bei Intel der Takt je Einheit und der Aufschlag aus CoreStep,
@@ -11876,6 +13055,68 @@ function Get-KernTakt($e, [int]$last) {
     $g = Get-KernSumme $e.gewicht ($last * 8) ($last * 8 + 7)
     if ($g -le 0) { return 0 }
     return [int][Math]::Round((Get-KernSumme $e.takt ($last * 8) ($last * 8 + 7)) / $g)
+}
+
+# Wie lange liefen die Kerne unter Volllast mit vollem Takt? An einer Grenze für Leistung, Strom oder Temperatur senkt der Prozessor
+# den Takt. Was erst mit vollem Takt versagt, fällt dort nicht auf. Voll heißt: höchstens 1,5 % unter dem höchsten Takt, den P- und
+# E-Kerne in einem der acht Teile im Mittel hielten. Nur bei Intel, denn ein Ryzen regelt seinen Takt unter Last ständig selbst.
+#   sekunden, voll   Volllast insgesamt und davon mit vollem Takt
+#   takt             voller Takt in MHz, je Kernart
+#   teile            die gebremsten Teile: nr und takt je Kernart
+function Get-KernVolllast($stand) {
+    if (-not $Cpu.intel -or $null -eq $stand) { return $null }
+    $zeit = [double[]]::new(8)
+    $summe = @{ P = [double[]]::new(8); E = [double[]]::new(8) }
+    $gewicht = @{ P = [double[]]::new(8); E = [double[]]::new(8) }
+    foreach ($c in @($stand.cpus)) {
+        $spalten = ([string]$c).Split(';')
+        if ($spalten.Count -ne 5) { continue }
+        $i = Get-DiagnoseEinheit ([int]$spalten[0])
+        if ($i -lt 0) { continue }
+        $art = [string]$Cpu.einheiten[$i].art
+        $sekunden = $spalten[1].Split(' '); $takte = $spalten[2].Split(' ')
+        for ($p = 0; $p -lt 8; $p++) {
+            $z = [double]::Parse($sekunden[8 + $p], $Script:Invariant)
+            # Alle rechnen gleichzeitig, der Teil dauerte also so lange wie beim fleißigsten.
+            if ($z -gt $zeit[$p]) { $zeit[$p] = $z }
+            $mhz = [double]$takte[8 + $p]
+            if ($z -gt 0 -and $mhz -gt 0) { $summe[$art][$p] = [double]$summe[$art][$p] + $mhz * $z; $gewicht[$art][$p] = [double]$gewicht[$art][$p] + $z }
+        }
+    }
+    $r = @{ sekunden = 0.0; voll = 0.0; takt = @{}; teile = @() }
+    $arten = @()
+    foreach ($art in @('P', 'E')) {
+        $hoch = 0.0
+        for ($p = 0; $p -lt 8; $p++) { if ([double]$gewicht[$art][$p] -gt 0) { $summe[$art][$p] = [double]$summe[$art][$p] / [double]$gewicht[$art][$p]; if ([double]$summe[$art][$p] -gt $hoch) { $hoch = [double]$summe[$art][$p] } } }
+        if ($hoch -gt 0) { $r.takt[$art] = [int][Math]::Round($hoch); $arten += $art }
+    }
+    if ($arten.Count -eq 0) { return $null }
+    for ($p = 0; $p -lt 8; $p++) {
+        if ($zeit[$p] -le 0) { continue }
+        $r.sekunden += $zeit[$p]
+        $takt = @{}
+        $gebremst = $false
+        foreach ($art in $arten) { if ([double]$gewicht[$art][$p] -gt 0) { $takt[$art] = [int][Math]::Round([double]$summe[$art][$p]); if ([double]$summe[$art][$p] -lt 0.985 * $r.takt[$art]) { $gebremst = $true } } }
+        if ($gebremst) { $r.teile += ,@{ nr = $p + 1; takt = $takt } } else { $r.voll += $zeit[$p] }
+    }
+    return $r
+}
+
+# „5,50 GHz“ oder „P 5,50, E 4,90 GHz“
+function Format-Arttakt($takt) {
+    $arten = @(foreach ($art in @('P', 'E')) { if ($takt.ContainsKey($art)) { $art } })
+    if ($arten.Count -eq 1) { return (Format-Takt $takt[$arten[0]]) }
+    return ((@(foreach ($art in $arten) { $art + ' ' + ([double]$takt[$art] / 1000).ToString('0.00', $Script:Deutsch) }) -join ', ') + ' GHz')
+}
+
+# „19 von 30 min“
+function Format-Vollzeit($v) { return ([string][int][Math]::Round([double]$v.voll / 60) + ' von ' + [int][Math]::Round([double]$v.sekunden / 60) + ' min') }
+
+# Hinweis zum Befund, leer, wenn der Takt überall hielt
+function Get-VolllastHinweis($v) {
+    if ($null -eq $v -or [double]$v.sekunden -lt 60 -or @($v.teile).Count -eq 0) { return '' }
+    $wo = @(foreach ($x in @($v.teile)) { (Get-KernAbschnitt ([int]$x.nr)) + ' (' + (Format-Arttakt $x.takt) + ')' })
+    return ('Unter Volllast hielten die Kerne nur ' + (Format-Vollzeit $v) + ' ihren vollen Takt (' + (Format-Arttakt $v.takt) + '). Gebremst, etwa an der Leistungsgrenze, waren: ' + ($wo -join ', ') + '. Fehler, die erst mit vollem Takt kommen, zeigen sich dort nicht.')
 }
 
 function Get-KernMessStelle($e, $werte, $tmax) {
@@ -12036,6 +13277,8 @@ function Get-KernBefund($stand, $whea, $werte, $tmax) {
     }
     if ($jeOrt.Count -gt 0) { $hinweise += ('Windows meldete während der Messung WHEA-Fehler: ' + (@($jeOrt.Keys | ForEach-Object { (Format-Mal $jeOrt[$_]) + ' ' + $_ }) -join '; ') + '.') }
     if ($stand -and $stand.abweichung) { $hinweise += 'Alle Kerne rechneten gleich, aber anders als vorgesehen. Bitte die Protokolldatei schicken, dann passt das Prüfprogramm nicht zu diesem Prozessor.' }
+    $bremse = Get-VolllastHinweis (Get-KernVolllast $stand)
+    if ($bremse) { $hinweise += $bremse }
     return @{ stellen = $stellen; hinweise = $hinweise; satz = (Get-KernSatz $stellen) }
 }
 
@@ -12224,9 +13467,10 @@ function Get-LetzterFehllauf {
     return ''
 }
 
-# Befund zum jüngsten Fehllauf, gemerkt bis sich etwas ändert: ein neuer Fehlschlag, ein RAM-Test, eine Messung zu NGU und D2D
+# Befund zum jüngsten Fehllauf, gemerkt bis sich etwas ändert: ein neuer Fehlschlag, ein RAM-Test, eine Messung zu NGU und D2D oder
+# des Weges zum RAM
 function Get-AktuellerBefund {
-    $stand = [string]$Script:RamVersion + '|' + $Script:FabricVersion
+    $stand = [string]$Script:RamVersion + '|' + $Script:FabricVersion + '|' + $Script:DiagnoseVersion
     if ($null -ne $Script:LaufBefund -and [string]$Script:LaufBefund.stand -ne $stand) { $Script:LaufBefund = $null; $Script:KernVersion++ }
     if ($null -eq $Script:LaufBefund) {
         $id = Get-LetzterFehllauf
@@ -12311,7 +13555,7 @@ function Start-Kernmessung($anfrage) {
     Write-KernMerker
     $wer = 'alle Einheiten'
     if ($auswahl.Count -lt [int]$Cpu.einheitenAnzahl) { $wer = (@($auswahl | ForEach-Object { Get-EinheitName $_ }) -join ', ') }
-    $text = 'Kernmessung (Beta) gestartet: ' + $stufe.minuten + ' min, einzeln geprüft: ' + $wer + '.'
+    $text = 'Kernmessung (Beta) gestartet: ' + (Format-Dauer ($stufe.minuten * 60)) + ', einzeln geprüft: ' + $wer + '.'
     if ($vergleich) { $text += (' Gegenprobe: ' + (Format-KernAenderung $aenderung) + '.') }
     Write-Ereignis 'info' $text
 }
@@ -12359,6 +13603,7 @@ function Update-KernStand {
     }
     $m.beispiele = $beispiele.Count
     $m.stand = Get-KernStandKurz $stand
+    $m.volllast = $null
     if (@('vorbereitung', 'laeuft') -contains [string]$stand.zustand) { $m.status = [string]$stand.zustand }
     $summe = [int]$stand.ereignisse
     $signatur = [string]$summe + '|' + @($m.whea).Count
@@ -12405,6 +13650,8 @@ function Write-KernLog($stand) {
             Write-Log 'info' ('Kernmessung ' + (Get-EinheitName ([int]$k)) + $(if ($l) { ' unter Volllast' } else { ' allein' }) + ', ' + $z.ToString('0', $Script:Deutsch) + ' s (Takt und Fehler): ' + ($teile -join ', '))
         }
     }
+    $v = Get-KernVolllast $stand
+    if ($v) { Write-Log 'info' ('Kernmessung Volllast: ' + (Format-Vollzeit $v) + ' mit vollem Takt (' + (Format-Arttakt $v.takt) + ')') }
 }
 
 function Complete-Kernmessung {
@@ -12468,7 +13715,12 @@ function Save-KernErgebnis {
     if ($m.status -ne 'stoerung') { Save-KernEintrag $eintrag } else { $Script:KernVersion++ }
     $dauer = Format-Hms $sekunden
     switch ($ergebnis) {
-        'ohne'        { Write-Ereignis 'ok' ('Kernmessung ohne Fehler beendet nach ' + $dauer + '.') }
+        'ohne'        {
+            $v = Get-KernVolllast $m.stand
+            $text = 'Kernmessung ohne Fehler beendet nach ' + $dauer
+            if ($v -and [double]$v.sekunden -ge 60 -and @($v.teile).Count -gt 0) { $text += ', unter Volllast ' + (Format-Vollzeit $v) + ' mit vollem Takt' }
+            Write-Ereignis 'ok' ($text + '.')
+        }
         'befund'      { Write-Ereignis 'warnung' ('Kernmessung beendet nach ' + $dauer + ': ' + $m.befund.satz + '. ' + (@($m.befund.stellen | ForEach-Object { [string]$_.name + ' ' + [int]$_.zahl }) -join ', ') + '.') }
         'haenger'     { Write-Ereignis 'fehler' ('Kernmessung nach ' + $dauer + ' beendet, ein Kern hing: ' + $m.befund.satz + '.') }
         'abgebrochen' { Write-Ereignis 'warnung' ('Kernmessung abgebrochen nach ' + $dauer + '. ' + $m.meldung) }
@@ -12653,6 +13905,7 @@ function Get-KernDaten([string]$laufId) {
     $abschnitte = @(1..8 | ForEach-Object { Get-KernAbschnitt $_ })
     # Die Zahlen je Kern zeigt die Seite nur von der jüngsten Messung.
     $messungen = @(Read-KernLaeufe)
+    if ($messungen.Count -gt 0) { $messungen[$messungen.Count - 1].volllast = Get-KernVolllast $messungen[$messungen.Count - 1].stand }
     for ($i = 0; $i -lt $messungen.Count - 1; $i++) { if ($messungen[$i].stand) { $messungen[$i].stand.cpus = @() } }
     return @{ laeufe = $laeufe; lauf = $laufId; befund = $befund; tests = @(Get-LaufTests $laufId); messungen = $messungen; hebel = @(Get-CpuHebel); abschnitte = $abschnitte; anlass = @(Get-RamAnlass) }
 }
@@ -12688,9 +13941,10 @@ function Get-KernInfo {
     $m = $Script:KernMess
     $info = $null
     if ($m) {
+        if ($null -eq $m.volllast) { $m.volllast = Get-KernVolllast $m.stand }
         $info = @{
             id = $m.id; zeit = $m.zeit; status = $m.status; stufe = $m.stufe; runden = $m.runden; minuten = $m.minuten; auswahl = $m.auswahl; werte = $m.werte; vergleichMit = $m.vergleichMit; aenderung = $m.aenderung
-            stand = $m.stand; whea = @($m.whea); tmax = $m.tmax; watt = $m.watt; befund = $m.befund; vergleich = $m.vergleich; meldung = $m.meldung; bericht = $m.bericht
+            stand = $m.stand; volllast = $m.volllast; whea = @($m.whea); tmax = $m.tmax; watt = $m.watt; befund = $m.befund; vergleich = $m.vergleich; meldung = $m.meldung; bericht = $m.bericht
             stoppt = ($null -ne $Script:KernJob -and $null -ne $Script:KernJob.stoppUm)
         }
     }
@@ -12704,18 +13958,20 @@ function Get-KernInfo {
 # und D2D“ und der RAM-Test. Bei Intel kommen Spannung, Takt und Temperatur je Kern unter Last dazu.
 #   eintraege       je Lauf, Test und Einstellung einer: Sekunden, Fehler, ausgefallene Kerne, Messwerte je Einheit
 #   einstellungen   was dabei galt. Zwei Läufe gehören nur zusammen, wenn alles Bekannte gleich ist.
-#   spannungen      Werte aus dem BIOS. Bei Intel trägt der Nutzer sie ein, sie gelten bis zur nächsten Änderung.
+#   spannungen      Werte aus dem BIOS. Bei Intel liest StepOC, was es kann (gelesen), den Rest trägt der Nutzer ein: Er gilt bis zur
+#                   nächsten Änderung. Was im BIOS auf Auto steht, führt eine Einstellung unter auto.
 #   trainings       Abdrücke des RAM-Trainings, die letzten zwölf
 $Script:BuchListen = @('eintraege', 'einstellungen', 'trainings')
 
 function Read-Laufbuch {
-    $b = @{ spannungen = @{}; spannungenZeit = ''; uebernommen = $false; diagnosen = $false; fluechtig = @(); trainingNr = 0 }
+    $b = @{ spannungen = @{}; spannungenZeit = ''; gelesen = @(); uebernommen = $false; diagnosen = $false; fluechtig = @(); trainingNr = 0 }
     foreach ($name in $Script:BuchListen) { $b[$name] = New-Object System.Collections.ArrayList }
     $d = Read-Json $Pfade.Laufbuch
     if ($d -is [hashtable]) {
         foreach ($name in $Script:BuchListen) { foreach ($x in @($d[$name])) { if ($x -is [hashtable]) { [void]$b[$name].Add($x) } } }
         if ($d.spannungen -is [hashtable]) { $b.spannungen = $d.spannungen }
         $b.spannungenZeit = [string]$d.spannungenZeit
+        $b.gelesen = @(@($d.gelesen) | Where-Object { $_ } | ForEach-Object { [string]$_ })
         $b.uebernommen = [bool]$d.uebernommen
         $b.diagnosen = [bool]$d.diagnosen
         $b.fluechtig = @(@($d.fluechtig) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
@@ -12739,7 +13995,7 @@ function Save-Laufbuch {
     foreach ($e in $b.eintraege) { $nummern[[string]$e.nr] = $true }
     if ($Script:BuchTest) { $nummern[[string]$Script:BuchTest.nr] = $true }
     foreach ($x in @($b.einstellungen.ToArray())) { if (-not $nummern.ContainsKey([string]$x.nr)) { $b.einstellungen.Remove($x) } }
-    $inhalt = @{ spannungen = $b.spannungen; spannungenZeit = $b.spannungenZeit; uebernommen = $b.uebernommen; diagnosen = $b.diagnosen; fluechtig = @($b.fluechtig); trainingNr = $b.trainingNr }
+    $inhalt = @{ spannungen = $b.spannungen; spannungenZeit = $b.spannungenZeit; gelesen = @($b.gelesen); uebernommen = $b.uebernommen; diagnosen = $b.diagnosen; fluechtig = @($b.fluechtig); trainingNr = $b.trainingNr }
     foreach ($name in $Script:BuchListen) { $inhalt[$name] = @($b[$name].ToArray()) }
     try { Write-Json $Pfade.Laufbuch $inhalt } catch { Write-LogFehler 'warnung' ('Das Laufbuch ließ sich nicht speichern: ' + $_.Exception.Message) $_ }
     $Script:BuchVersion++
@@ -12771,13 +14027,16 @@ function Get-BuchEinstellung {
     $w = Get-KernWerte $false
     $e = @{ nr = 0; seit = (Get-Zeitstempel); ramTakt = [int]$u.ramTakt; ngu = $u.ngu; d2d = $u.d2d; fclk = $r.fclk; timings = $r.timings; alleTimings = $r.alle; takte = @($w.einheiten); gemessen = [bool]$w.gemessen; aufschlag = $w.aufschlag; fmax = $w.fmax; spannungen = @{} }
     $v = $r.spannungen
-    if ($Cpu.intel) { $v = $Script:Buch.spannungen }
+    if ($Cpu.intel) { $v = $Script:Buch.spannungen; if ($Script:Volt.bios) { $e.auto = @($Script:Volt.auto) } }
     foreach ($k in @($v.Keys)) { $e.spannungen[$k] = $v[$k] }
+    $live = Get-LiveVolt
+    if ($live.Count -gt 0) { $e.sensor = $live }
     return $e
 }
 
 function Get-BuchKennung($e) {
     $v = @(foreach ($k in @($e.spannungen.Keys | Sort-Object)) { [string]$k + '=' + ([double]$e.spannungen[$k]).ToString('0.000', $Script:Invariant) }) -join ','
+    foreach ($k in @(@($e.auto) | Where-Object { $_ } | Sort-Object)) { $v += ',' + $k + '=auto' }
     return (@([string][int]$e.ramTakt, [string]$e.ngu, [string]$e.d2d, [string]$e.fclk, [string]$e.alleTimings, [string]$e.aufschlag, [string]$e.fmax, $v) -join '|')
 }
 
@@ -12791,12 +14050,27 @@ function Test-BuchTakte($a, $b) {
     return $true
 }
 
+# Gemessene Spannungen, die sich zwischen zwei Einstellungen geändert haben. Sie zählen nur, wo der Wert aus dem BIOS fehlt, und erst ab
+# 20 mV: Der Sensorchip misst in Stufen bis 18 mV, und dieselbe Spannung springt schon einmal zwischen zweien hin und her.
+function Get-BuchSensorWechsel($a, $b) {
+    if ($a.sensor -isnot [hashtable] -or $b.sensor -isnot [hashtable]) { return @() }
+    return @(foreach ($k in @($a.sensor.Keys | Sort-Object)) {
+        if ($null -eq $a.sensor[$k] -or $null -eq $b.sensor[$k] -or $null -ne $a.spannungen[$k] -or $null -ne $b.spannungen[$k]) { continue }
+        if ([Math]::Abs([double]$a.sensor[$k] - [double]$b.sensor[$k]) -gt 0.02) { [string]$k }
+    })
+}
+
 # Nummer einer Einstellung, eine neue kommt dazu.
 function Get-BuchNr($e) {
     $kennung = Get-BuchKennung $e
     $hoch = 0
     foreach ($x in $Script:Buch.einstellungen) {
-        if ((Get-BuchKennung $x) -eq $kennung -and (Test-BuchTakte $x $e)) { return [int]$x.nr }
+        if ((Get-BuchKennung $x) -eq $kennung -and (Test-BuchTakte $x $e) -and @(Get-BuchSensorWechsel $x $e).Count -eq 0) {
+            # Einstellungen aus der Zeit vor 0.51.2 kennen keine Messwerte, bis 0.51.4 keine Werte aus dem Prozessor.
+            if ($x.sensor -isnot [hashtable] -and $e.sensor -is [hashtable]) { $x.sensor = $e.sensor }
+            elseif ($e.sensor -is [hashtable]) { foreach ($k in @($e.sensor.Keys)) { if ($null -eq $x.sensor[$k]) { $x.sensor[$k] = $e.sensor[$k] } } }
+            return [int]$x.nr
+        }
         if ([int]$x.nr -gt $hoch) { $hoch = [int]$x.nr }
     }
     $e.nr = $hoch + 1
@@ -12810,11 +14084,12 @@ function Get-BuchEinstellungNr([int]$nr) {
 }
 
 # Werte aus dem BIOS ändern sich nur mit einem Neustart. Was der Nutzer jetzt einträgt, galt also schon für alles, was seit dem
-# letzten lief, und kommt dort nachträglich dazu.
+# letzten lief, und kommt dort nachträglich dazu. Rückgabe: ob sich damit etwas geändert hat
 function Update-BuchSeitStart($werte) {
     $boot = Get-BuchBoot
-    if (-not $boot) { return }
+    if (-not $boot) { return $false }
     $neu = @{}
+    $anders = $false
     foreach ($e in @($Script:Buch.eintraege.ToArray())) {
         if ([string]$e.boot -ne $boot) { continue }
         $nr = [string][int]$e.nr
@@ -12823,21 +14098,24 @@ function Update-BuchSeitStart($werte) {
             $alt = Get-BuchEinstellungNr ([int]$e.nr)
             if ($alt) { $x = $alt.Clone(); foreach ($k in @($werte.Keys)) { $x[$k] = $werte[$k] }; $neu[$nr] = Get-BuchNr $x }
         }
-        $e.nr = $neu[$nr]
+        if ([int]$e.nr -ne [int]$neu[$nr]) { $e.nr = $neu[$nr]; $anders = $true }
     }
+    return $anders
 }
 
-# Spannungen aus dem BIOS, von Hand eingetragen
+# Spannungen aus dem BIOS, von Hand eingetragen. Gelesenes geht vor, und was dort auf Auto steht, hat keinen Wert.
 function Set-BuchSpannungen($werte, [bool]$seitStart = $true) {
     if (-not $Cpu.intel) { return }
     $neu = @{}
     foreach ($s in @(Get-DiagnoseSchienen)) {
+        if (@($Script:Volt.auto) -contains [string]$s.id) { continue }
         $volt = Get-FabricSpannung $werte[[string]$s.id] ([string]$s.name)
         if ($null -ne $volt) { $neu[[string]$s.id] = $volt }
     }
+    foreach ($k in @($Script:Volt.gelesen.Keys)) { $neu[[string]$k] = $Script:Volt.gelesen[$k] }
     $Script:Buch.spannungen = $neu
     $Script:Buch.spannungenZeit = Get-Zeitstempel
-    if ($seitStart) { Update-BuchSeitStart @{ spannungen = $neu } }
+    if ($seitStart) { $null = Update-BuchSeitStart (Get-BuchGelesen $neu) }
     Save-Laufbuch
 }
 
@@ -13246,11 +14524,21 @@ function Get-BuchUnterschied($alt, $neu) {
     $teile = @()
     $namen = @{}
     foreach ($s in @(Get-DiagnoseSchienen)) { $namen[[string]$s.id] = [string]$s.name }
+    $altAuto = Get-AutoVolt $alt.auto $alt.sensor
+    $neuAuto = Get-AutoVolt $neu.auto $neu.sensor
     foreach ($k in @(@(@($alt.spannungen.Keys) + @($neu.spannungen.Keys)) | Where-Object { $_ } | Sort-Object -Unique)) {
         $a = $alt.spannungen[$k]; $b = $neu.spannungen[$k]
-        if ($null -ne $a -and $null -ne $b -and [Math]::Abs([double]$a - [double]$b) -gt 0.0005) { $teile += ([string]$namen[$k] + ' ' + ([double]$a).ToString('0.000', $Script:Deutsch) + ' auf ' + (Format-Volt $b)) }
+        if ($null -ne $a -and $null -ne $b) { if ([Math]::Abs([double]$a - [double]$b) -gt 0.0005) { $teile += ([string]$namen[$k] + ' ' + ([double]$a).ToString('0.000', $Script:Deutsch) + ' auf ' + (Format-Volt $b)) } }
+        elseif ($null -ne $a -and @($neu.auto) -contains $k) { $teile += ([string]$namen[$k] + ' ' + (Format-Volt $a) + ' auf ' + (Format-Auto $neuAuto[$k])) }
+        elseif ($null -ne $b -and @($alt.auto) -contains $k) { $teile += ([string]$namen[$k] + ' ' + (Format-Auto $altAuto[$k]) + ' auf ' + (Format-Volt $b)) }
     }
-    if ($Cpu.intel -and @($alt.spannungen.Keys).Count -eq 0 -and @($neu.spannungen.Keys).Count -gt 0) { $teile += 'Spannungen davor nicht eingetragen' }
+    foreach ($k in @(Get-BuchSensorWechsel $alt $neu)) { $teile += ([string]$namen[$k] + $(if ($Script:ProzessorSchienen -contains $k) { ' im Prozessor ' } else { ' gemessen ' }) + ([double]$alt.sensor[$k]).ToString('0.000', $Script:Deutsch) + ' auf ' + (Format-Volt ([double]$neu.sensor[$k]))) }
+    if ($Cpu.intel) {
+        # Seit wann eine Spannung bekannt ist: Ob sie sich davor geändert hat, weiß dann niemand.
+        $davor = @(@($alt.spannungen.Keys) + @($alt.auto) | Where-Object { $_ })
+        $dazu = @(@($neu.spannungen.Keys) + @($neu.auto) | Where-Object { $_ -and $davor -notcontains $_ })
+        if ($dazu.Count -gt 0) { $teile += $(if ($davor.Count -eq 0) { 'Spannungen' } elseif ($dazu.Count -gt 3) { [string]$dazu.Count + ' Spannungen' } else { @(foreach ($s in @(Get-DiagnoseSchienen)) { if ($dazu -contains [string]$s.id) { [string]$s.name } }) -join ', ' }) + ' davor nicht bekannt' }
+    }
     if ([int]$alt.ramTakt -ne [int]$neu.ramTakt -and [int]$alt.ramTakt -gt 0 -and [int]$neu.ramTakt -gt 0) { $teile += ('RAM ' + [int]$alt.ramTakt + ' auf ' + [int]$neu.ramTakt + ' MT/s') }
     foreach ($x in @(@('NGU x', 'ngu', 'x'), @('D2D x', 'd2d', 'x'), @('FCLK ', 'fclk', ''), @('Boost-Grenze ', 'fmax', ''), @('Spannungsaufschlag ', 'aufschlag', ''))) {
         $a = $alt[$x[1]]; $b = $neu[$x[1]]
@@ -13307,7 +14595,7 @@ function Get-BuchUebersicht {
     foreach ($x in @(@($je.Values) | Sort-Object { [string]$_.zeit })) {
         $e = Get-BuchEinstellungNr ([int]$x.nr)
         if ($null -eq $e) { continue }
-        $z = @{ nr = $x.nr; name = (Format-BuchEinstellung $e); spannungen = $e.spannungen; zeit = $x.zeit; sekunden = $x.sekunden; fehler = $x.fehler; kernFehler = $x.kernFehler; rate = ''; anders = @(); urteil = ''; zufall = $null; trainings = @()
+        $z = @{ nr = $x.nr; name = (Format-BuchEinstellung $e); spannungen = $e.spannungen; auto = @(@($e.auto) | Where-Object { $_ }); autoVolt = (Get-AutoVolt $e.auto $e.sensor); sensor = $e.sensor; zeit = $x.zeit; sekunden = $x.sekunden; fehler = $x.fehler; kernFehler = $x.kernFehler; rate = ''; anders = @(); urteil = ''; zufall = $null; trainings = @()
             tests = @(foreach ($t in @($x.tests.Keys | Sort-Object)) { @{ name = $t; sekunden = [int]$x.tests[$t].sekunden; fehler = [int]$x.tests[$t].fehler } }) }
         if ([int]$x.fehler * 60 -gt [int]$x.sekunden) { $z.rate = 'mehr als einer je Minute' } elseif ([int]$x.fehler -gt 0) { $z.rate = 'im Schnitt alle ' + (Format-Dauer ([double]$x.sekunden / [int]$x.fehler)) } elseif ([double]$x.sekunden -ge 180) { $z.rate = 'höchstens einer alle ' + (Format-Dauer ([double]$x.sekunden / 3)) }
         # Mehrmals trainiert: Hängen die Fehler am Training und nicht an der Einstellung?
@@ -13375,15 +14663,22 @@ function Get-KernGrenzen {
 # ---------------------------------------------------------------- Ältere Läufe
 
 # Einmal beim ersten Start mit dem Laufbuch: „NGU und D2D“, RAM-Tests und Messungen der RAM-Diagnose, die schon gespeichert sind.
-# Die der Diagnose kamen erst mit 0.50.3 dazu und haben deshalb einen eigenen Merker.
-function Import-Laufbuch {
-    if ($null -eq $Script:Buch -or ($Script:Buch.uebernommen -and $Script:Buch.diagnosen)) { return }
+# Die der Diagnose kamen erst mit 0.50.3 dazu und haben deshalb einen eigenen Merker. $nur: Kennungen von Läufen aus einem anderen
+# Ordner, dann kommen nur sie dazu, und das jederzeit.
+function Import-Laufbuch($nur = $null) {
+    if ($null -eq $Script:Buch) { return }
+    $gezielt = ($null -ne $nur)
+    $alte = ($gezielt -or -not $Script:Buch.uebernommen)
+    $messungen = ($gezielt -or -not $Script:Buch.diagnosen)
+    if (-not $alte -and -not $messungen) { return }
+    $da = @{}
+    foreach ($e in $Script:Buch.eintraege) { $da[[string]$e.id] = $true }
     $neu = @()
     $vorhanden = $Script:Buch.eintraege.Count
     $leer = @{ nr = 0; seit = ''; ramTakt = 0; ngu = $null; d2d = $null; fclk = $null; timings = ''; alleTimings = ''; takte = @(); gemessen = $false; aufschlag = $null; fmax = $null; spannungen = @{} }
-    if ($Cpu.intel -and -not $Script:Buch.uebernommen) {
+    if ($Cpu.intel -and $alte) {
         foreach ($e in @((Read-Json $Pfade.Fabric).eintraege)) {
-            if ($null -eq $e -or $null -eq $e.stabil -or @('stabil', 'rechenfehler', 'datenfehler', 'whea', 'programmabsturz', 'absturz', 'abgebrochen') -notcontains [string]$e.stabil.ergebnis) { continue }
+            if ($null -eq $e -or $da.ContainsKey([string]$e.id) -or ($gezielt -and $nur -notcontains [string]$e.id) -or $null -eq $e.stabil -or @('stabil', 'rechenfehler', 'datenfehler', 'whea', 'programmabsturz', 'absturz', 'abgebrochen') -notcontains [string]$e.stabil.ergebnis) { continue }
             $s = $e.stabil
             $einst = $leer.Clone()
             $einst.seit = [string]$e.zeit; $einst.ramTakt = [int]$e.ramTakt; $einst.spannungen = @{}
@@ -13407,9 +14702,9 @@ function Import-Laufbuch {
         }
     }
     $ramTests = @(); $diagnosen = @()
-    if (-not $Script:Buch.uebernommen) { $ramTests = @(@((Read-Json $Pfade.RamTests).laeufe) | Where-Object { $_ -and @('bestanden', 'fehler', 'absturz', 'abgebrochen') -contains [string]$_.ergebnis }) }
+    if ($alte) { $ramTests = @(@((Read-Json $Pfade.RamTests).laeufe) | Where-Object { $_ -and -not $da.ContainsKey([string]$_.id) -and (-not $gezielt -or $nur -contains [string]$_.id) -and @('bestanden', 'fehler', 'absturz', 'abgebrochen') -contains [string]$_.ergebnis }) }
     # Zu kurz abgebrochen oder mit gesenkter Spannung: Beides sagt nichts über die Einstellung.
-    if (-not $Script:Buch.diagnosen) { $diagnosen = @(Read-DiagnoseLaeufe | Where-Object { @('ohne', 'befund', 'absturz', 'abgebrochen') -contains [string]$_.ergebnis -and [double]$_.sekunden -ge 20 -and -not ($_.last -and $_.last.allein -and $_.aenderung) }) }
+    if ($messungen) { $diagnosen = @(Read-DiagnoseLaeufe | Where-Object { -not $da.ContainsKey([string]$_.id) -and (-not $gezielt -or $nur -contains [string]$_.id) -and @('ohne', 'befund', 'absturz', 'abgebrochen') -contains [string]$_.ergebnis -and [double]$_.sekunden -ge 20 -and -not ($_.last -and $_.last.allein -and $_.aenderung) }) }
     for ($i = 0; $i -lt $ramTests.Count + $diagnosen.Count; $i++) {
         $diagnose = ($i -ge $ramTests.Count)
         if ($diagnose) { $e = $diagnosen[$i - $ramTests.Count] } else { $e = $ramTests[$i] }
@@ -13429,13 +14724,8 @@ function Import-Laufbuch {
         [void]$Script:Buch.eintraege.Add(@{ id = $x.id; quelle = $x.quelle; test = $x.test; kern = $null; wert = ''; nr = (Get-BuchNr $x.einst); training = 0; boot = $x.boot; zeit = $x.zeit; sekunden = $x.sekunden; fehler = $x.fehler; ausfaelle = @($x.ausfaelle); vid = ''; vidMin = ''; takt = ''; temp = '' })
     }
     # Stand schon etwas im Laufbuch, muss die Reihenfolge wieder stimmen.
-    if ($vorhanden -gt 0 -and $neu.Count -gt 0) {
-        $sortiert = @($Script:Buch.eintraege.ToArray() | Sort-Object { [string]$_.zeit })
-        $Script:Buch.eintraege.Clear()
-        foreach ($x in $sortiert) { [void]$Script:Buch.eintraege.Add($x) }
-    }
-    $Script:Buch.uebernommen = $true
-    $Script:Buch.diagnosen = $true
+    if ($vorhanden -gt 0 -and $neu.Count -gt 0) { Set-Zeitfolge $Script:Buch.eintraege }
+    if (-not $gezielt) { $Script:Buch.uebernommen = $true; $Script:Buch.diagnosen = $true }
     Save-Laufbuch
     if ($neu.Count -gt 0) { Write-Log 'info' ('Laufbuch: ' + $neu.Count + ' Einträge aus älteren Läufen übernommen.') }
 }
@@ -13453,10 +14743,11 @@ function Get-BuchDaten {
     $neustart = $false
     $zeit = ConvertFrom-Zeitstempel $b.spannungenZeit
     $boot = ConvertFrom-Zeitstempel (Get-BuchBoot)
-    if ($zeit -and $boot -and $zeit -lt $boot) { $neustart = $true }
+    $hand = @(@($b.spannungen.Keys) | Where-Object { @($b.gelesen) -notcontains [string]$_ })
+    if ($zeit -and $boot -and $zeit -lt $boot -and $hand.Count -gt 0) { $neustart = $true }
     $spannungen = $b.spannungen
     if (-not $Cpu.intel) { $spannungen = Get-DiagnoseSpannungen }
-    return @{ spannungen = $spannungen; spannungenZeit = $b.spannungenZeit; neustart = $neustart; uebersicht = @(Get-BuchUebersicht); grenzen = @(Get-KernGrenzen); reserve = (Get-ReserveInfo) }
+    return @{ spannungen = $spannungen; gelesen = @($b.gelesen); auto = @($Script:Volt.auto); quelle = $Script:Volt.quelle; voltGrund = @{ ram = $Script:Volt.ramGrund; chip = $Script:Volt.chipGrund; bios = $Script:Volt.biosGrund }; prozessor = @{ grund = $Script:Volt.prozGrund; anders = @($Script:Volt.anders) }; spannungenZeit = $b.spannungenZeit; neustart = $neustart; uebersicht = @(Get-BuchUebersicht); grenzen = @(Get-KernGrenzen); reserve = (Get-ReserveInfo) }
 }
 
 # ============================================================== Reserve suchen
@@ -13467,6 +14758,7 @@ function Get-BuchDaten {
 # StepOC sagt an, was dran ist, misst mit der Diagnose des RAM und merkt sich das Ergebnis.
 #   status       aktiv, fertig (alles gemessen, alte Werte noch nicht bestätigt), beendet
 #   pos          -1 Messung ohne Änderung, sonst Platz in folge
+#   alt, auto    Werte zu Beginn. auto: stand dabei im BIOS auf Auto, in alt steht dann, was anlag (Get-AutoVolt)
 #   allein, teil Messplan mit N63 auf allen Kernen (siehe Get-DiagnosePlan). Eine ältere Suche läuft wie begonnen zu Ende.
 #   vorher       im zweiten Durchgang die Ergebnisse des ersten
 #   ergebnisse   je Spannung: mv, ergebnis, fehler, sekunden, training
@@ -13494,8 +14786,10 @@ function Get-ReserveSchienen {
 }
 
 function Get-ReserveWerte {
-    if ($Cpu.intel) { return $Script:Buch.spannungen }
-    return (Get-DiagnoseSpannungen)
+    if (-not $Cpu.intel) { return (Get-DiagnoseSpannungen) }
+    $werte = Get-AutoVolt
+    foreach ($k in @($Script:Buch.spannungen.Keys)) { $werte[[string]$k] = $Script:Buch.spannungen[$k] }
+    return $werte
 }
 
 function Start-Reserve($anfrage) {
@@ -13507,7 +14801,7 @@ function Start-Reserve($anfrage) {
     $folge = @(foreach ($s in @(Get-ReserveSchienen)) { if ($wunsch -contains [string]$s.id -and $alt.ContainsKey([string]$s.id)) { [string]$s.id } })
     if ($folge.Count -eq 0) { throw 'Bitte mindestens eine Spannung auswählen, deren jetziger Wert bekannt ist.' }
     $Script:Reserve = @{
-        status = 'aktiv'; beginn = (Get-Zeitstempel); stufe = [string](Get-DiagnoseStufe $anfrage.stufe).stufe; schritt = 20; alt = $alt; folge = $folge
+        status = 'aktiv'; beginn = (Get-Zeitstempel); stufe = [string](Get-DiagnoseStufe $anfrage.stufe).stufe; schritt = 20; alt = $alt; auto = @($Script:Volt.auto); folge = $folge
         pos = $(if (ConvertTo-Bool $anfrage.basis $true) { -1 } else { 0 }); basis = $null; ergebnisse = @(); boot = (Get-BuchBoot); laufend = ''; allein = $true; teil = 2
     }
     Save-Reserve
@@ -13525,6 +14819,19 @@ function Get-SchienenName([string]$id) {
     return $id
 }
 
+# Wert zu Beginn: „1,400 V“ oder „Auto (1,280 V)“
+function Format-ReserveAlt($r, [string]$id) {
+    if (@($r.auto) -contains $id) { return (Format-Auto $r.alt[$id]) }
+    return (Format-Volt ([double]$r.alt[$id]))
+}
+
+# Die Werte ohne die auf Auto, fürs Laufbuch: Dort zählt nur, was fest eingestellt ist.
+function Get-ReserveFest($r, $werte) {
+    $fest = @{}
+    foreach ($k in @($werte.Keys)) { if (@($r.auto) -notcontains [string]$k) { $fest[[string]$k] = $werte[$k] } }
+    return $fest
+}
+
 # Gesenkter Wert einer Spannung im laufenden Durchgang
 function Get-ReserveZiel($r, [string]$id) { return [Math]::Round([double]$r.alt[$id] - [int]$r.schritt / 1000.0, 3) }
 
@@ -13539,20 +14846,22 @@ function Get-ReserveAuftrag($r) {
     if ([string]$r.status -eq 'aktiv' -and $pos -lt @($r.folge).Count) { $id = [string]@($r.folge)[$pos] }
     $dazu = ''
     if ($id -and (Test-VccDdqSinkt $r $id ([int]$r.schritt))) { $dazu = ' VccDDQ (' + (Format-Volt ([double]$r.alt.vccddq)) + ') entsteht aus VDD2 und sinkt dabei mit, dieser Schritt prüft also beide zugleich.' }
-    if (Test-ReserveGesenkt $r $id) { return ('Im BIOS steht ' + (Get-SchienenName $id) + ' jetzt auf ' + (Format-Volt (Get-ReserveZiel $r $id)) + ' statt ' + (Format-Volt ([double]$r.alt[$id])) + '. Alles andere bleibt, wie es war.' + $dazu) }
+    if (Test-ReserveGesenkt $r $id) { return ('Im BIOS steht ' + (Get-SchienenName $id) + ' jetzt auf ' + (Format-Volt (Get-ReserveZiel $r $id)) + ' statt ' + (Format-ReserveAlt $r $id) + '. Alles andere bleibt, wie es war.' + $dazu) }
     $zurueck = ''
-    if ([string]$r.zuletzt -and [string]$r.zuletzt -ne $id) { $zurueck = (Get-SchienenName ([string]$r.zuletzt)) + ' zurück auf ' + (Format-Volt ([double]$r.alt[[string]$r.zuletzt])) }
+    if ([string]$r.zuletzt -and [string]$r.zuletzt -ne $id) { $zurueck = (Get-SchienenName ([string]$r.zuletzt)) + ' zurück auf ' + $(if (@($r.auto) -contains [string]$r.zuletzt) { 'Auto' } else { Format-Volt ([double]$r.alt[[string]$r.zuletzt]) }) }
     if (-not $id) {
         if ($zurueck) { return ('Im BIOS ' + $zurueck + ' stellen. Danach gelten wieder alle alten Werte.') }
         return ''
     }
     # Im zweiten Durchgang kann es dieselbe Spannung sein wie zuletzt: Dann steht sie schon 20 mV tiefer.
-    $von = [double]$r.alt[$id]
-    if ([string]$r.zuletzt -eq $id) { $von -= [int]$r.zuletztMv / 1000.0 }
+    $von = Format-ReserveAlt $r $id
+    if ([string]$r.zuletzt -eq $id) { $von = Format-Volt ([double]$r.alt[$id] - [int]$r.zuletztMv / 1000.0) }
     $satz = 'Im BIOS '
     if ($zurueck) { $satz = 'In einem BIOS-Besuch ' + $zurueck + ' und ' }
-    $satz += (Get-SchienenName $id) + ' von ' + (Format-Volt $von) + ' auf ' + (Format-Volt (Get-ReserveZiel $r $id)) + ' stellen.'
+    $satz += (Get-SchienenName $id) + ' von ' + $von + ' auf ' + (Format-Volt (Get-ReserveZiel $r $id)) + ' stellen.'
     if (-not $zurueck) { $satz += ' Sonst nichts ändern.' }
+    # Von Auto auf einen festen Wert: Bei manchen gehört eine zweite Einstellung dazu.
+    if (@($r.auto) -contains $id -and [string]$r.zuletzt -ne $id) { $s = Get-Schiene $id; if ($s -and $s.tipp) { $satz += ' ' + [string]$s.tipp } }
     return ($satz + $dazu)
 }
 
@@ -13562,16 +14871,21 @@ function Start-ReserveMessung {
     if ($null -eq $r -or [string]$r.status -ne 'aktiv') { throw 'Es läuft keine Suche nach der Reserve.' }
     $anfrage = @{ stufe = [string]$r.stufe; reserve = $true; allein = [bool]$r.allein; teil = [int]$r.teil }
     $pos = [int]$r.pos
+    # In diesem Schritt gilt der gesenkte Wert, alles andere wie zuvor.
+    $werte = @{}
+    foreach ($k in @($r.alt.Keys)) { $werte[$k] = $r.alt[$k] }
+    $auto = @(@($r.auto) | Where-Object { $_ })
     if ($pos -ge 0) {
         $id = [string]@($r.folge)[$pos]
-        $anfrage.aenderung = @{ was = $id; von = [double]$r.alt[$id]; nach = (Get-ReserveZiel $r $id); text = '' }
+        $anfrage.aenderung = @{ was = $id; von = $(if ($auto -contains $id) { 'Auto' } else { [double]$r.alt[$id] }); wert = [double]$r.alt[$id]; nach = (Get-ReserveZiel $r $id); text = '' }
+        $auto = @($auto | Where-Object { $_ -ne $id })
         if ($r.basis) { $anfrage.vergleich = [string]$r.basis.id }
-        # Bei Intel weiß das Programm nur, was eingetragen ist: In diesem Schritt gilt der gesenkte Wert, alles andere wie zuvor.
-        $werte = @{}
-        foreach ($k in @($r.alt.Keys)) { $werte[$k] = $r.alt[$k] }
         $werte[$id] = $anfrage.aenderung.nach
-        Set-BuchSpannungen $werte
     }
+    # Ist etwas anderes eingestellt, mäße die Suche nicht, was sie behauptet.
+    $widerspruch = Get-VoltWiderspruch $werte $auto
+    if ($widerspruch) { throw ($widerspruch + ' Bitte im BIOS nachsehen.') }
+    if ($pos -ge 0) { $fest = Get-ReserveFest $r $werte; $fest[$id] = $werte[$id]; Set-BuchSpannungen $fest }
     Start-Diagnose $anfrage
     $r.laufend = [string]$Script:Diagnose.id
     if ($pos -ge 0) { $r.zuletzt = [string]@($r.folge)[$pos]; $r.zuletztMv = [int]$r.schritt }
@@ -13627,7 +14941,7 @@ function Set-ReserveSchritt([string]$was) {
     $ergebnis = 'uebersprungen'
     if ($was -eq 'startet-nicht') { $ergebnis = 'startet-nicht' }
     # Damit Windows wieder startet, steht der alte Wert schon wieder im BIOS.
-    if ($ergebnis -eq 'startet-nicht') { $r.zuletzt = ''; Set-BuchSpannungen $r.alt }
+    if ($ergebnis -eq 'startet-nicht') { $r.zuletzt = ''; Set-BuchSpannungen (Get-ReserveFest $r $r.alt) }
     Complete-ReserveSchritt @{ ergebnis = $ergebnis; fehler = [int]($ergebnis -eq 'startet-nicht'); sekunden = 0.0; id = ''; zeit = (Get-Zeitstempel) }
 }
 
@@ -13651,7 +14965,7 @@ function Stop-Reserve {
     if ($null -eq $r) { return }
     if ($Script:DiagnoseJob -and [string]$r.laufend) { throw 'Bitte zuerst die Messung anhalten.' }
     # Lief der letzte Schritt noch in dieser Sitzung, gelten die alten Werte erst ab dem nächsten Start.
-    if ([string]$r.status -ne 'beendet' -and [string]$r.zuletzt) { Set-BuchSpannungen $r.alt ([string]$r.boot -ne [string](Get-BuchBoot)) }
+    if ([string]$r.status -ne 'beendet' -and [string]$r.zuletzt) { Set-BuchSpannungen (Get-ReserveFest $r $r.alt) ([string]$r.boot -ne [string](Get-BuchBoot)) }
     $r.status = 'beendet'
     $r.zuletzt = ''
     Save-Reserve
@@ -13794,8 +15108,8 @@ function Get-ReserveBefund($r) {
             if ($null -ne $x.zufall) { $satz += ' Zufällig käme das in ' + (Format-Zufall $x.zufall) + ' der Fälle vor.' }
             $heben = 'Diese Spannung um einen Schritt über den alten Wert anheben'
             $s = Get-Schiene $x.schiene
-            if ($null -ne $s -and $null -ne $r.alt[$x.schiene]) { $alt = [double]$r.alt[$x.schiene]; $heben = 'Im BIOS deshalb ' + $x.name + ' von ' + (Format-Volt $alt) + ' auf ' + (Format-Volt ($alt + [int]$s.schritt / 1000.0)) + ' anheben' }
-            if ($Cpu.intel) { $heben += ', den neuen Wert unter „Spannungen“ eintragen' }
+            if ($null -ne $s -and $null -ne $r.alt[$x.schiene]) { $alt = [double]$r.alt[$x.schiene]; $heben = 'Im BIOS deshalb ' + $x.name + ' von ' + (Format-ReserveAlt $r $x.schiene) + ' auf ' + (Format-Volt ($alt + [int]$s.schritt / 1000.0)) + ' anheben' }
+            if ($Cpu.intel -and $null -eq $Script:Volt.gelesen[[string]$x.schiene] -and @($Script:Volt.auto) -notcontains [string]$x.schiene) { $heben += ', den neuen Wert unter „Spannungen“ eintragen' }
             $b.text = @($satz + ' ' + $heben + ' und mit dem Lauf bestätigen, der zuerst fehlschlug.')
             if ($null -ne $s -and $s.grenze) { $b.text = @($b.text) + ('Grenze: ' + $s.grenze) }
             if ($gleichauf) { $b.text = @($b.text) + ($gleichauf.name + ' liegt etwa gleichauf und wäre als Nächstes dran, wenn das nicht hilft.') }
@@ -13862,6 +15176,316 @@ function Get-ReserveInfo {
     }
 }
 
+# ============================================================== Verlauf aus einem älteren Ordner
+
+# Einstellungen, Verlauf und Protokolle lagen bis v0.51 unter „daten“ im Programmordner. Beim ersten Start mit dem neuen Ort kommt
+# alles mit. Liegt dort später wieder etwas Neues, etwa ein zurückgeholter Verlauf, oder nennt der Nutzer unter „Einrichtung“ einen
+# anderen Ordner, kommen nur die Läufe dazu, die hier fehlen. Der andere Ordner bleibt, wie er ist.
+
+# Datei, Liste darin, wie viele Läufe sie höchstens behält
+$Script:VerlaufListen = @(@('ramtest.json', 'laeufe', 200), @('fabric.json', 'eintraege', 200), @('diagnose.json', 'laeufe', 60), @('kernmessung.json', 'laeufe', 40), @('benchmarks.json', 'laeufe', 200))
+
+# Dateien, an denen ein Datenordner von StepOC zu erkennen ist
+function Get-VerlaufDateien([string]$ordner) {
+    if (-not $ordner -or -not [System.IO.Directory]::Exists($ordner)) { return @() }
+    $namen = @(foreach ($l in $Script:VerlaufListen) { $l[0] }) + @('fehlschlaege.json', 'laufbuch.json', 'profile.json', 'einstellungen.json', 'lauf-a.json', 'lauf-b.json')
+    $dateien = @(foreach ($name in $namen) { $f = New-Object System.IO.FileInfo((Join-Path $ordner $name)); if ($f.Exists) { $f } })
+    $protokolle = Join-Path $ordner 'protokolle'
+    if ([System.IO.Directory]::Exists($protokolle)) { $dateien += @(Get-ChildItem -LiteralPath $protokolle -File -ErrorAction SilentlyContinue) }
+    return $dateien
+}
+
+# Abdruck eines Datenordners: Ändert er sich nicht, muss nichts ein zweites Mal übernommen werden. Leer, wenn dort nichts liegt.
+function Get-VerlaufStand([string]$ordner) {
+    $dateien = @(Get-VerlaufDateien $ordner)
+    if ($dateien.Count -eq 0) { return '' }
+    $summe = [long]0; $neueste = [long]0
+    foreach ($f in $dateien) { $summe += [long]$f.Length; if ([long]$f.LastWriteTimeUtc.Ticks -gt $neueste) { $neueste = [long]$f.LastWriteTimeUtc.Ticks } }
+    return ([string]$dateien.Count + '|' + $summe + '|' + $neueste)
+}
+
+# Prozessor, zu dem ein Verlauf gehört: Sein Name steht im Kopf jedes Tagesprotokolls und bei den Benchmarks. Leer, wenn er fehlt.
+function Get-VerlaufCpu([string]$ordner) {
+    foreach ($f in @(Get-VerlaufDateien $ordner | Where-Object { $_.Name -match '^(ZenStep|CoreStep)_\d{4}-\d\d-\d\d\.txt$' } | Sort-Object { [long]$_.LastWriteTimeUtc.Ticks } -Descending | Select-Object -First 5)) {
+        $text = ''
+        try { $text = Read-TextGeteilt $f.FullName } catch { }
+        $treffer = [regex]::Matches($text, '(?m)^\d\d:\d\d:\d\d\s+system\s+(.+?) \(\d+ Kerne')
+        if ($treffer.Count -gt 0) { return [string]$treffer[$treffer.Count - 1].Groups[1].Value }
+    }
+    $daten = Read-Json (Join-Path $ordner 'benchmarks.json')
+    if ($daten -is [hashtable]) { $l = @(@($daten.laeufe) | Where-Object { $_ -is [hashtable] -and $_.cpu }); if ($l.Count -gt 0) { return [string]$l[$l.Count - 1].cpu } }
+    return ''
+}
+
+# Welche Ordner schon übernommen sind und in welchem Stand
+function Read-Herkunft {
+    $daten = Read-Json $Pfade.Herkunft
+    if ($daten -isnot [hashtable]) { return @() }
+    return @(@($daten.ordner) | Where-Object { $_ -is [hashtable] -and $_.ordner })
+}
+
+function Test-Uebernommen([string]$ordner, [string]$stand) {
+    return (@(Read-Herkunft | Where-Object { [string]$_.ordner -ieq $ordner -and [string]$_.stand -eq $stand }).Count -gt 0)
+}
+
+function Save-Herkunft([string]$ordner, [string]$stand) {
+    $liste = @(Read-Herkunft | Where-Object { [string]$_.ordner -ine $ordner })
+    $liste += ,@{ ordner = $ordner; stand = $stand; zeit = (Get-Zeitstempel) }
+    try { Write-Json $Pfade.Herkunft @{ ordner = $liste } } catch { Write-LogFehler 'warnung' ('Herkunft des Verlaufs: ' + $_.Exception.Message) $_ }
+}
+
+# Damit niemand im alten Ordner nach neuen Protokollen sucht
+function Write-Wegweiser {
+    $text = 'Seit Version 0.51.1 liegen Einstellungen, Verlauf und Protokolle hier:' + "`r`n`r`n" + $Pfade.Daten + "`r`n`r`n" + 'Was in diesem Ordner steht, ist dort übernommen. StepOC braucht ihn nicht mehr.' + "`r`n"
+    try { [System.IO.File]::WriteAllText((Join-Path $AltDaten 'Daten liegen jetzt woanders.txt'), $text, $Script:Utf8MitBom) } catch { }
+}
+
+# Alles mitnehmen, auch den Arbeitsordner: Er kennt den letzten Schritt eines Tests, bei dem der PC abstürzte.
+function Copy-Datenordner([string]$von) {
+    # Ein gekürzter Pfad (C:\PROGRA~1) steht in den Dateinamen ausgeschrieben.
+    $wurzel = (New-Object System.IO.DirectoryInfo($von)).FullName.TrimEnd('\') + '\'
+    $r = @{ dateien = 0; fehler = @() }
+    foreach ($f in @(Get-ChildItem -LiteralPath $von -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        $teil = $f.FullName.Substring($wurzel.Length)
+        if ($teil -match '^(server\.json$|arbeit\\(zenstates-|benchmark\\))') { continue }
+        $ziel = Join-Path $Pfade.Daten $teil
+        try {
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($ziel))
+            [System.IO.File]::Copy($f.FullName, $ziel, $true)
+            if ([long](New-Object System.IO.FileInfo($ziel)).Length -ne [long]$f.Length) { throw 'Die Kopie ist unvollständig.' }
+            $r.dateien++
+        } catch { $r.fehler += ($teil + ': ' + $_.Exception.Message) }
+    }
+    return $r
+}
+
+# Erster Start mit dem neuen Ort. Läuft vor dem Protokoll, damit es in der Datei des Tages weitergeht. Rückgabe: das Ereignis dazu.
+function Import-ErsteDaten {
+    if ($Pfade.Daten -ieq $AltDaten -or @(Get-VerlaufDateien $Pfade.Daten).Count -gt 0) { return $null }
+    $stand = Get-VerlaufStand $AltDaten
+    if (-not $stand) { return $null }
+    $fremd = Get-VerlaufCpu $AltDaten
+    if ($fremd -and $fremd -ne [string]$Cpu.name) {
+        Save-Herkunft $AltDaten $stand
+        return @{ typ = 'warnung'; text = 'Der Verlauf im Programmordner gehört zu einem anderen Prozessor (' + $fremd + '). Er bleibt dort, hier beginnt ein neuer.' }
+    }
+    $r = Copy-Datenordner $AltDaten
+    $text = 'Einstellungen, Verlauf und Protokolle liegen ab jetzt in ' + $Pfade.Daten + '. Aus dem Programmordner sind ' + (Format-Menge $r.dateien 'eine Datei' 'Dateien') + ' übernommen'
+    if ($r.fehler.Count -gt 0) { return @{ typ = 'warnung'; text = $text + ', ' + $r.fehler.Count + ' nicht: ' + (@($r.fehler | Select-Object -First 3) -join '; ') } }
+    Save-Herkunft $AltDaten $stand
+    Write-Wegweiser
+    return @{ typ = 'info'; text = $text + '. Den Ordner „daten“ dort braucht StepOC nicht mehr.' }
+}
+
+# Jeder spätere Start: Liegt im Programmordner ein Verlauf, der hier noch fehlt?
+function Import-Programmdaten {
+    if ($Pfade.Daten -ieq $AltDaten) { return }
+    $stand = Get-VerlaufStand $AltDaten
+    if (-not $stand -or (Test-Uebernommen $AltDaten $stand)) { return }
+    $fremd = Get-VerlaufCpu $AltDaten
+    if ($fremd -and $fremd -ne [string]$Cpu.name) { Write-Log 'info' ('Der Verlauf im Programmordner gehört zu einem anderen Prozessor (' + $fremd + ') und bleibt dort.') }
+    else {
+        $n = Join-Verlauf $AltDaten
+        Write-Wegweiser
+        $text = Format-Uebernahme $AltDaten $n
+        if (Test-Uebernahme $n) { Write-Ereignis 'info' $text } else { Write-Log 'info' $text }
+    }
+    Save-Herkunft $AltDaten $stand
+}
+
+# Läufe einer Liste dazunehmen, die hier fehlen. Gleich ist, was dieselbe Kennung hat. Rückgabe: die Kennungen der neuen.
+function Join-Laeufe([string]$von, [string]$datei, [string]$feld, [int]$grenze) {
+    $dort = Read-Json (Join-Path $von $datei)
+    if ($dort -isnot [hashtable]) { return @() }
+    $ziel = Join-Path $Pfade.Daten $datei
+    $hier = Read-Json $ziel
+    $liste = @()
+    if ($hier -is [hashtable]) { $liste = @(@($hier[$feld]) | Where-Object { $_ -is [hashtable] }) }
+    $da = @{}
+    foreach ($x in $liste) { $da[[string]$x.id] = $true }
+    $neu = @(@($dort[$feld]) | Where-Object { $_ -is [hashtable] -and $_.id -and -not $da.ContainsKey([string]$_.id) })
+    if ($neu.Count -eq 0) { return @() }
+    $alle = @(@($liste + $neu) | Sort-Object { [string]$_.zeit })
+    if ($alle.Count -gt $grenze) { $alle = @($alle | Select-Object -Last $grenze) }
+    Write-Json $ziel @{ $feld = $alle }
+    return @(foreach ($x in $alle) { if (-not $da.ContainsKey([string]$x.id)) { [string]$x.id } })
+}
+
+# Protokoll eines Laufs oder eines Tages. Am selben Tag schrieben womöglich beide Ordner eines: Dann bekommt das andere einen eigenen
+# Namen, außer es steht schon ganz in unserem.
+function Copy-Protokoll($datei) {
+    $ziel = Join-Path $Pfade.Protokolle $datei.Name
+    if ([System.IO.File]::Exists($ziel)) {
+        if ($datei.Extension -ne '.txt') { return $false }
+        $text = Read-TextGeteilt $datei.FullName
+        if ((Read-TextGeteilt $ziel).StartsWith($text, [StringComparison]::Ordinal)) { return $false }
+        $ziel = Join-Path $Pfade.Protokolle ($datei.BaseName + '_anderer-Ordner.txt')
+        if ([System.IO.File]::Exists($ziel) -and (Read-TextGeteilt $ziel).StartsWith($text, [StringComparison]::Ordinal)) { return $false }
+    }
+    [System.IO.File]::Copy($datei.FullName, $ziel, $true)
+    return $true
+}
+
+# Laufbuch eines anderen Ordners dazunehmen. Einstellungen und Trainings sind dort anders durchgezählt und bekommen hier neue Nummern.
+function Join-Laufbuch($dort) {
+    $b = $Script:Buch
+    $da = @{}
+    foreach ($e in $b.eintraege) { $da[[string]$e.id] = $true }
+    $einst = @{}
+    foreach ($x in @($dort.einstellungen)) { if ($x -is [hashtable]) { $einst[[string][int]$x.nr] = $x } }
+    $training = @{}
+    $vorn = 0
+    foreach ($t in @($dort.trainings)) {
+        if ($t -isnot [hashtable] -or -not $t.rtl) { continue }
+        $alt = [string][int]$t.nr
+        foreach ($x in $b.trainings) { if ([string]$x.rtl -eq [string]$t.rtl -and [string]$x.roh -eq [string]$t.roh) { $training[$alt] = [int]$x.nr } }
+        if ($training.ContainsKey($alt)) { continue }
+        $b.trainingNr = [int]$b.trainingNr + 1
+        $t.nr = $b.trainingNr
+        $training[$alt] = [int]$t.nr
+        # Ganz hinten steht das jetzige Training, die übernommenen kommen davor.
+        $b.trainings.Insert($vorn, $t)
+        $vorn++
+    }
+    $nummer = @{}
+    $n = 0
+    foreach ($e in @($dort.eintraege)) {
+        if ($e -isnot [hashtable] -or -not $e.id -or $da.ContainsKey([string]$e.id)) { continue }
+        $alt = [string][int]$e.nr
+        if (-not $einst.ContainsKey($alt)) { continue }
+        if (-not $nummer.ContainsKey($alt)) { $nummer[$alt] = Get-BuchNr $einst[$alt] }
+        $e.nr = $nummer[$alt]
+        $e.training = [int]$training[[string][int]$e.training]
+        [void]$b.eintraege.Add($e)
+        $n++
+    }
+    if (@(@($b.spannungen.Keys) | Where-Object { @($b.gelesen) -notcontains [string]$_ }).Count -eq 0 -and $dort.spannungen -is [hashtable] -and $dort.spannungen.Count -gt 0) {
+        foreach ($k in @($dort.spannungen.Keys)) { if ($null -eq $b.spannungen[$k] -and @($dort.gelesen) -notcontains [string]$k -and @($Script:Volt.auto) -notcontains [string]$k) { $b.spannungen[$k] = $dort.spannungen[$k]; $b.spannungenZeit = [string]$dort.spannungenZeit } }
+    }
+    $b.fluechtig = @(@(@($b.fluechtig) + @($dort.fluechtig)) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+    if ($n -gt 0) { Set-Zeitfolge $b.eintraege }
+    Save-Laufbuch
+}
+
+# Nimmt aus einem anderen Datenordner dazu, was hier fehlt. Rückgabe: was dazukam, für die Meldung
+function Join-Verlauf([string]$von) {
+    $n = @{ messungen = 0; fehlschlaege = 0; protokolle = 0; profile = 0; einstellungen = $false }
+    $neu = @()
+    foreach ($l in $Script:VerlaufListen) { $neu += @(Join-Laeufe $von $l[0] $l[1] $l[2]) }
+    $n.messungen = $neu.Count
+    if ($null -eq $Script:Fehlschlaege) { Read-Fehlschlaege }
+    $dort = Read-Json (Join-Path $von 'fehlschlaege.json')
+    if ($dort -is [hashtable]) {
+        $s = $Script:Fehlschlaege
+        $da = @{}
+        foreach ($f in @($s.liste.ToArray())) { $da[(Get-FehlschlagKennung $f)] = $true }
+        foreach ($f in @($dort.liste)) { if ($f -is [hashtable] -and $f.zeit -and -not $da.ContainsKey((Get-FehlschlagKennung $f))) { [void]$s.liste.Add($f); $n.fehlschlaege++ } }
+        $s.dateien = @(@(@($s.dateien) + @($dort.dateien)) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        Set-Zeitfolge $s.liste
+        Save-Fehlschlaege
+    }
+    if ($null -eq $Script:Buch) { Read-Laufbuch }
+    $dort = Read-Json (Join-Path $von 'laufbuch.json')
+    if ($dort -is [hashtable]) { Join-Laufbuch $dort }
+    if ($neu.Count -gt 0) { Import-Laufbuch $neu }
+    $protokolle = Join-Path $von 'protokolle'
+    if ([System.IO.Directory]::Exists($protokolle)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $protokolle -File -ErrorAction SilentlyContinue)) {
+            try { if (Copy-Protokoll $f) { $n.protokolle++ } } catch { Write-LogFehler 'warnung' ('Protokoll ' + $f.Name + ' ließ sich nicht übernehmen: ' + $_.Exception.Message) $_ }
+        }
+    }
+    # Was nach der Anmeldung gesetzt wird, wählt der Nutzer hier selbst.
+    $dort = Read-Json (Join-Path $von 'profile.json')
+    if ($dort -is [hashtable]) {
+        $daten = Read-Profile
+        foreach ($x in @($dort.profile)) { if ($x -is [hashtable] -and $x.name -and $null -eq (Find-Profil $daten ([string]$x.name))) { [void]$daten.profile.Add($x); $n.profile++ } }
+        if ($n.profile -gt 0) { Save-Profile $daten }
+    }
+    $einst = Join-Path $von 'einstellungen.json'
+    if (-not (Test-Path -LiteralPath $Pfade.Einst) -and (Test-Path -LiteralPath $einst)) { [System.IO.File]::Copy($einst, $Pfade.Einst, $true); $n.einstellungen = $true }
+    return $n
+}
+
+# Kam etwas dazu?
+function Test-Uebernahme($n) { return ([int]$n.messungen + [int]$n.fehlschlaege + [int]$n.protokolle + [int]$n.profile -gt 0 -or $n.einstellungen) }
+
+# „eine Messung“, „12 Messungen“
+function Format-Menge([int]$zahl, [string]$eine, [string]$viele) { if ($zahl -eq 1) { return $eine }; return ([string]$zahl + ' ' + $viele) }
+
+function Format-Uebernahme([string]$von, $n) {
+    if (-not (Test-Uebernahme $n)) { return ('In ' + $von + ' steht nichts, was hier fehlt.') }
+    $teile = @()
+    if ($n.messungen -gt 0) { $teile += (Format-Menge $n.messungen 'eine Messung' 'Messungen') }
+    if ($n.fehlschlaege -gt 0) { $teile += (Format-Menge $n.fehlschlaege 'ein Fehlschlag' 'Fehlschläge') }
+    if ($n.protokolle -gt 0) { $teile += (Format-Menge $n.protokolle 'ein Protokoll' 'Protokolle') }
+    if ($n.profile -gt 0) { $teile += (Format-Menge $n.profile 'ein Profil' 'Profile') }
+    if ($n.einstellungen) { $teile += 'die Einstellungen' }
+    $text = $teile -join ', '
+    if ($teile.Count -gt 1) { $text = (@($teile[0..($teile.Count - 2)]) -join ', ') + ' und ' + $teile[$teile.Count - 1] }
+    return ('Aus ' + $von + ' übernommen: ' + $text + '.')
+}
+
+# Datenordner zu dem Pfad, den der Nutzer angibt: der Programmordner einer älteren Version, der entpackte Ordner darüber oder „daten“ selbst
+function Find-Datenordner([string]$pfad) {
+    $p = $pfad.Trim().Trim('"').Trim() -replace '[\\/]+$', ''
+    if (-not $p) { throw 'Bitte den Ordner der älteren Version angeben.' }
+    $ganz = $false
+    try { $ganz = [System.IO.Path]::IsPathRooted($p) } catch { }
+    if (-not $ganz) { throw 'Bitte den ganzen Pfad angeben, etwa D:\Tools\ZenStep.' }
+    foreach ($ort in @(($p + '\daten'), ($p + '\ZenStep\daten'), $p)) { if (@(Get-VerlaufDateien $ort).Count -gt 0) { return $ort } }
+    if (-not [System.IO.Directory]::Exists($p + '\')) { throw ('Den Ordner „' + $p + '“ gibt es nicht.') }
+    throw ('In „' + $p + '“ liegt kein Verlauf von StepOC.')
+}
+
+# Knopf unter „Einrichtung“
+function Import-Verlauf([string]$pfad) {
+    if (($Script:Lauf -and $Script:Lauf.status -eq 'laeuft') -or $Script:Job -or $Script:BenchJob -or $Script:RamJob -or $Script:DiagnoseJob -or $Script:KernJob -or (Test-FabricAktiv)) { throw 'Während eines Tests lässt sich kein Verlauf übernehmen.' }
+    $von = Find-Datenordner $pfad
+    if ($von -ieq $Pfade.Daten) { throw 'Das ist der Ordner, mit dem StepOC gerade arbeitet.' }
+    $fremd = Get-VerlaufCpu $von
+    if ($fremd -and $fremd -ne [string]$Cpu.name) { throw ('Dieser Verlauf gehört zu einem anderen Prozessor (' + $fremd + '). Vermischen lässt er sich nicht, sonst stimmen Befunde und Vergleiche nicht mehr.') }
+    $stand = Get-VerlaufStand $von
+    $n = Join-Verlauf $von
+    # Aus den Protokollen kommen womöglich noch ältere Fehlschläge.
+    $vorher = $Script:Fehlschlaege.liste.Count
+    Import-Fehlschlaege
+    $n.fehlschlaege += [Math]::Max(0, $Script:Fehlschlaege.liste.Count - $vorher)
+    if ($n.einstellungen) { $Script:Einst = Read-Einstellungen; $Script:EinstVersion++ }
+    Save-Herkunft $von $stand
+    $Script:AltOrdner = Find-AltOrdner
+    Reset-DiagnoseLeitungen
+    $Script:LaufBefund = $null
+    $Script:RamVersion++; $Script:FabricVersion++; $Script:DiagnoseVersion++; $Script:KernVersion++; $Script:BenchVersion++; $Script:BuchVersion++
+    $text = Format-Uebernahme $von $n
+    Write-Ereignis 'ok' $text
+    return $text
+}
+
+# Vorschlag für das Feld unter „Einrichtung“: der jüngste Verlauf aus einem anderen Programmordner neben diesem oder aus dem, den die
+# Aufgabe nach der Anmeldung startet. Leer, wenn keiner da ist, der hier fehlt.
+function Find-AltOrdner {
+    $orte = @()
+    if ($Script:AufgabeOrdner) { $orte += (Join-Path $Script:AufgabeOrdner 'daten') }
+    $eltern = [System.IO.Path]::GetDirectoryName($Basis)
+    foreach ($wo in @($eltern, $(if ($eltern) { [System.IO.Path]::GetDirectoryName($eltern) }))) {
+        if (-not $wo) { continue }
+        foreach ($o in @(Get-ChildItem -LiteralPath $wo -Directory -ErrorAction SilentlyContinue | Select-Object -First 400)) {
+            foreach ($ort in @(($o.FullName + '\daten'), ($o.FullName + '\ZenStep\daten'))) { if ([System.IO.Directory]::Exists($ort)) { $orte += $ort } }
+        }
+    }
+    $bester = ''; $neueste = [long]0
+    foreach ($ort in @($orte | Select-Object -Unique)) {
+        if ($ort -ieq $AltDaten -or $ort -ieq $Pfade.Daten) { continue }
+        $stand = Get-VerlaufStand $ort
+        if (-not $stand -or [long]$stand.Split('|')[2] -le $neueste -or (Test-Uebernommen $ort $stand)) { continue }
+        $fremd = Get-VerlaufCpu $ort
+        if ($fremd -and $fremd -ne [string]$Cpu.name) { continue }
+        $bester = $ort; $neueste = [long]$stand.Split('|')[2]
+    }
+    if ($bester) { return [System.IO.Path]::GetDirectoryName($bester) }
+    return ''
+}
+
 # ============================================================== Komponenten
 
 $Script:KompTeile =@{ 'y-cruncher' = 'y-cruncher'; 'p95' = 'Prime95'; 'zenstates' = 'ZenStates-Core'; 'apicid' = 'APICID' }
@@ -13926,7 +15550,7 @@ function Update-KomponentenStatus {
     if ($Script:KompArt -eq 'komponenten') { Get-ApicZuordnung }
     if ($Script:KompStatus.status -eq 'fertig') {
         Write-Ereignis 'ok' ([string]$Script:KompStatus.text)
-        if ($Cpu.intel) { Update-IntelStatus; Update-FabricBios } else { Update-CoCache }
+        if ($Cpu.intel) { Update-IntelStatus; Initialize-Volt; Update-FabricBios } else { Update-CoCache }
     } else {
         $bereich = 'Komponenten: '
         if ($Script:KompArt -eq 'pawnio') { $bereich = 'PawnIO: ' }
@@ -14030,7 +15654,7 @@ function Get-Status($abfrage) {
             geladen = $geladen; fehler = $Script:Intel.fehler; mailbox = $Script:Intel.mailbox; mailboxText = $Script:Intel.mailboxText
             vbs = $Script:Intel.vbs; speicherintegritaet = $Script:Intel.speicherintegritaet
             grundtakt = $grundtakt; tjmax = $tjmax; werk = $werk; hoechst = $hoechst
-            takt = $Script:TaktCache; kurven = $Script:Intel.kurven; aufschlag = (Get-AufschlagMv); mess = $Script:IntelMess
+            takt = $Script:TaktCache; kurven = $Script:Intel.kurven; aufschlag = (Get-AufschlagMv); mess = $Script:IntelMess; volt = (Get-LiveVolt); autoVolt = (Get-AutoVolt)
         }
     }
 
@@ -14054,7 +15678,7 @@ function Get-Status($abfrage) {
     }
 
     $antwort = @{
-        version = $Script:Version; port = $Script:PortAktiv; daten = $Pfade.Daten; log = $Script:LogDatei; fern = $Script:Fern
+        version = $Script:Version; port = $Script:PortAktiv; daten = $Pfade.Daten; altOrdner = $Script:AltOrdner; log = $Script:LogDatei; fern = $Script:Fern
         cpu = $Cpu; vor = $Script:Vor; apicQuelle = $Script:ApicQuelle
         komp = $Script:KompStatus; co = $Script:CoCache; live = $Script:Live
         smu = $Script:Smu; pbo = @{ aktuell = $Script:Pbo; start = $Script:PboStart }; rang = $Script:Rang
@@ -14601,7 +16225,9 @@ function Invoke-Anfrage($kontext) {
             '/api/profile/loeschen'     { $null = Remove-Profil ([string]$daten.name) }
             '/api/profile/automatik'    { $null = Set-ProfilAutomatik ([string]$daten.name) }
             '/api/speicher'             { $ergebnis = Get-SpeicherInfo }
-            '/api/voraussetzungen'      { $null = Update-Voraussetzungen -Erzwingen; $null = Get-ApicZuordnung; if ($Cpu.intel) { $null = Get-VbsStatus; $null = Update-IntelStatus; $null = Update-FabricBios } else { $null = Update-CoCache } }
+            '/api/verlauf/uebernehmen'  { $ergebnis = @{ ok = $true; text = (Import-Verlauf ([string]$daten.ordner)) } }
+            '/api/recht'                { $null = Set-SeitenRecht (ConvertTo-Bool $daten.an $false) }
+            '/api/voraussetzungen'      { $null = Update-Voraussetzungen -Erzwingen; $null = Get-ApicZuordnung; if ($Cpu.intel) { $null = Get-VbsStatus; $null = Update-IntelStatus; $null = Initialize-Volt; $null = Update-FabricBios } else { $null = Update-CoCache } }
             '/api/takt/lesen'           { $null = Update-TaktCache; $null = Update-IntelKurven; if ($Script:Intel.mailbox -eq $false) { $null = Update-IntelHoechst -Neu } }
             '/api/takt/setzen'          { $null = Set-TaktManuell $daten.takt }
             '/api/aufschlag/setzen'     { $null = Set-Aufschlag $daten.mv }
@@ -14638,7 +16264,7 @@ function Invoke-Takt {
     }
     if ($jetzt -ge $Script:NaechsteSmu) {
         $Script:NaechsteSmu = $jetzt.AddMilliseconds(2000)
-        if ($Cpu.intel) { try { Update-IntelMessung } catch { } } else { try { Update-SmuMessung } catch { } }
+        if ($Cpu.intel) { try { Update-IntelMessung } catch { }; Step-Volt } else { try { Update-SmuMessung } catch { } }
     }
     try { Step-Buch } catch { }
     try {
@@ -14751,6 +16377,7 @@ function Stop-Server {
         try { [CoZugriff]::Freigeben() } catch { }
         try { [IntelSteuerung]::Freigeben() } catch { }
         try { [IntelSpeicher]::Freigeben() } catch { }
+        try { [IntelSpannung]::Freigeben() } catch { }
     }
     try { $Script:Mutex.ReleaseMutex() } catch { }
 }
@@ -14767,6 +16394,9 @@ try { $Script:Spez = Find-Spezifikation $Script:Cpu } catch { }
 if ($Script:Spez -and $Script:Spez.generation) { $Script:Cpu.generation = [string]$Script:Spez.generation }
 $logArt = 'Start'
 if ($ProfilAnwenden) { $logArt = 'Profil nach der Anmeldung' } elseif ($Fortsetzen) { $logArt = 'Start zum Fortsetzen nach einem Neustart' }
+$umzug = $null
+$erster = (@(Get-VerlaufDateien $Pfade.Daten).Count -eq 0)
+try { $umzug = Import-ErsteDaten } catch { $umzug = @{ typ = 'warnung'; text = 'Der Verlauf aus dem Programmordner ließ sich nicht übernehmen: ' + $_.Exception.Message } }
 Start-Log $logArt
 
 if (-not $ProfilAnwenden) {
@@ -14829,6 +16459,11 @@ $Script:BuchBoot = $null
 $Script:BuchReihen = $null
 $Script:BuchVersion = 1
 $Script:RiegelListe = $null
+# Spannungen in V. riegel und biosVolt: eingestellt, aus den RAM-Riegeln und aus dem BIOS, gelesen: beides zusammen, quelle: woher, auto: im
+# BIOS auf Auto, gemessen: vom Sensorchip, prozessor: dort gerade eingestellt, geprueft: Stellen im Prozessor, an denen schon derselbe Wert
+# stand wie im BIOS, anders: was dort jetzt nicht zum BIOS passt (id, text). bios: NGU- und D2D-Faktor aus dem BIOS, 0 bei Auto. ramGrund,
+# chipGrund, biosGrund, prozGrund: warum etwas fehlt
+$Script:Volt = @{ gelesen = @{}; quelle = @{}; riegel = @{}; biosVolt = @{}; auto = @(); bios = $null; biosText = ''; gemessen = @{}; proben = @{}; board = ''; brett = $null; ramRoh = ''; ramGrund = ''; chipGrund = ''; biosGrund = ''; prozessor = @{}; geprueft = @(); anders = @(); prozGrund = ''; prozText = ''; fehler = 0 }
 $Script:Kanalkarte = $null
 $Script:DiagnoseLeitungen = $null
 $Script:TrainingGemeldet = ''
@@ -14846,8 +16481,12 @@ $Script:Pbo = $null
 $Script:PboStart = $null
 $Script:Rang = $null
 $Script:ProfilDaten = $null
+$Script:AltOrdner = ''
 
 Write-Host ('  Prozessor: ' + $Cpu.name + ' (' + $Cpu.kerne + ' Kerne, ' + $Cpu.threads + ' Threads)') -ForegroundColor Gray
+if ($DatenHinweis) { Write-Ereignis 'warnung' $DatenHinweis }
+if ($umzug) { Write-Ereignis $umzug.typ $umzug.text }
+else { try { Import-Programmdaten } catch { Write-LogFehler 'warnung' ('Der Verlauf aus dem Programmordner ließ sich nicht übernehmen: ' + $_.Exception.Message) $_ } }
 $Script:Einst = Read-Einstellungen
 
 if ($ProfilAnwenden) {
@@ -14874,13 +16513,15 @@ Clear-ZenOrdner
 Show-InpOutErgebnis
 Show-ProfilErgebnis
 $null = Read-Profile
+try { Update-ProfilAufgabe } catch { Write-LogFehler 'warnung' ('Aufgabe für die Anmeldung: ' + $_.Exception.Message) $_ }
 # Aufgabe aus der Zeit vor der Umbenennung (CPU-Prüfstand), damit nicht die alte Fassung nach der Anmeldung startet
 try { Unregister-ScheduledTask -TaskName 'CPU-Pruefstand Fortsetzen' -TaskPath '\CPU-Pruefstand\' -Confirm:$false -ErrorAction Stop } catch { }
 Update-Voraussetzungen -Erzwingen
 if ($Cpu.intel) {
     Get-VbsStatus
     if ($Script:Vor.pawnio -and $Script:Vor.intelModul) { Update-IntelStatus }
-    Update-FabricBios
+    try { Initialize-Volt } catch { Write-LogFehler 'warnung' ('Spannungen: ' + $_.Exception.Message) $_ }
+    try { Update-FabricBios } catch { Write-LogFehler 'warnung' ('NGU und D2D: ' + $_.Exception.Message) $_ }
 } elseif ($Script:Vor.smu) { Update-CoCache }
 Read-Fehlschlaege
 Read-Laufbuch
@@ -14909,6 +16550,10 @@ try { Restore-KernNachStart } catch {
     Write-Host ('Kernmessung: Die letzte Messung ließ sich nicht auswerten: ' + $_.Exception.Message) -ForegroundColor Yellow
     Write-LogFehler 'warnung' ('Kernmessung: Die letzte Messung ließ sich nicht auswerten: ' + $_.Exception.Message) $_
 }
+
+if ($Cpu.intel) { try { Set-GeleseneVolt } catch { Write-LogFehler 'warnung' ('Spannungen: ' + $_.Exception.Message) $_ } }
+try { $Script:AltOrdner = Find-AltOrdner } catch { Write-LogFehler 'warnung' ('Suche nach einem älteren Verlauf: ' + $_.Exception.Message) $_ }
+if ($erster -and -not $umzug -and $AltOrdner) { Write-Ereignis 'info' ('In ' + $AltOrdner + ' liegt der Verlauf einer älteren Version. Unter „Einrichtung“ lässt er sich übernehmen.') }
 
 $Script:Listener = $null
 for ($versuch = 0; $versuch -lt 10; $versuch++) {

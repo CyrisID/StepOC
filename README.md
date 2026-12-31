@@ -59,7 +59,8 @@ Multiplikator, bis die Grenze gefunden ist. Ausgelegt ist es auf Core Ultra 200S
 - **Leistungsgrenzen** PL1 und PL2, gültig bis zum Neustart
 - **NGU und D2D:** Beide Takte lassen sich nur im BIOS ändern. CoreStep misst,
   was eine Einstellung bei Latenz und Durchsatz des Speichers bringt, prüft sie
-  mit einem Stresstest und stellt die Messungen nebeneinander.
+  mit einem Stresstest und stellt die Messungen nebeneinander. Auf dem ASUS ROG
+  Maximus Z890 Hero liest es beide Takte aus den BIOS-Einstellungen.
 - **Timings:** Takt, Latenzen, Refresh, Turnarounds und Laufzeiten (RTL) aus dem
   Speichercontroller, dazu die eingebauten Module
 - **Werte fürs BIOS:** die gefundenen Multiplikatoren je Kern und je E-Gruppe
@@ -105,7 +106,8 @@ zulässt:
 - **Diagnose (Beta):** sagt nach einem Fehler oder Absturz, woran es liegt, mehr
   dazu [weiter unten](#diagnose-beta)
 - **Fernanzeige:** den Fortschritt am Fernseher oder Handy im Heimnetz ansehen
-- **Protokoll** als Textdatei im Ordner `daten\protokolle`, je Tag eine
+- **Protokoll** als Textdatei, je Tag eine, im Ordner
+  `C:\ProgramData\StepOC\protokolle`
 
 <table>
   <tr>
@@ -134,8 +136,8 @@ doch am Weg zum RAM. Dazu nennt sie der Reihe nach, was sich ändern lässt.
   die andere auf dem Weg zwischen Kern und Speicherzelle.
 - **Der Riegel zum Fehler:** Bei Core Ultra 200S nennt CoreStep auch den Riegel.
   Dafür braucht dein Windows-Konto einmal das Recht *Sperren von Seiten im
-  Speicher*. Gelingt die Zuordnung auf deinem Rechner nicht, bleibt der Riegel
-  weg.
+  Speicher*, eintragen lässt es sich auf der Seite Einrichtung. Gelingt die
+  Zuordnung auf deinem Rechner nicht, bleibt der Riegel weg.
 - **Gegenprobe:** Nach einer Änderung zeigt sie, ob die Fehler wirklich seltener
   wurden oder ob der Unterschied Zufall sein kann.
 - **Normale Läufe vergleichen:** Jeder Lauf merkt sich, wie lange er mit welcher
@@ -143,6 +145,15 @@ doch am Weg zum RAM. Dazu nennt sie der Reihe nach, was sich ändern lässt.
   Messung vergleichen.
 - **Reserve suchen:** Für Fehler, die nur alle paar Stunden kommen, sucht ein
   geführter Ablauf die Spannung mit der kleinsten Reserve.
+- **Spannungen auf AMD** liest ZenStep selbst, einzutragen ist dort nichts.
+- **Spannungen auf Intel:** Auf dem ASUS ROG Maximus Z890 Hero liest CoreStep aus
+  den gespeicherten BIOS-Einstellungen, welche Spannungen fest eingestellt sind
+  und welche auf Auto stehen, und der Sensorchip misst VccSA, VDD2 und VnnAON.
+  VccDDQ, VccCLK und VccIOG übernimmt CoreStep vom Prozessor, wenn zwei davon im
+  BIOS fest eingestellt sind und dort genauso stehen. Auf Auto gilt der Wert, der
+  gerade anliegt, gerundet auf die Stufen im BIOS. DRAM VDD und VDDQ kommen aus
+  den DDR5-Riegeln, bisher bei Reglern von Richtek. Was sich nicht lesen lässt,
+  trägst du aus dem BIOS ein.
 
 <table>
   <tr>
@@ -225,8 +236,15 @@ dort nichts.
 
 Das Programm mit dem Ausschalter oben rechts beenden und die neue Fassung über
 die alte entpacken. Bis 0.50.4 heißt der Knopf *Server beenden* und steht auf der
-Seite Einrichtung. Die Ordner `daten` (Einstellungen, Profile, Läufe, Protokolle)
-und `komponenten` (die geladenen Prüfprogramme) bleiben dabei erhalten.
+Seite Einrichtung. Der Ordner `komponenten` mit den geladenen Prüfprogrammen
+bleibt dabei erhalten.
+
+Einstellungen, Profile, Läufe und Protokolle liegen seit 0.51.1 außerhalb des
+Programmordners in `C:\ProgramData\StepOC`. Sie sind also auch dann noch da, wenn
+die neue Fassung in einem anderen Ordner landet. Den Ordner `daten` einer älteren
+Fassung übernimmt das Programm beim ersten Start. Liegt er woanders, geht das auf
+der Seite Einrichtung unter *Verlauf aus älterem Ordner übernehmen*. Wer alles
+entfernen will, löscht den Programmordner und `C:\ProgramData\StepOC`.
 
 ## Wenn etwas nicht geht
 
@@ -239,8 +257,8 @@ und `komponenten` (die geladenen Prüfprogramme) bleiben dabei erhalten.
   BIOS Intel 200S Boost an, er sperrt die Mailbox. Mit VBS muss außerdem die
   Undervolt Protection eingeschaltet sein. Den Takt je Kern misst CoreStep dann
   selbst. Prüfen und Volllast gehen weiter, einstellen lässt er sich nicht.
-- **Alles andere:** Das Protokoll in `daten\protokolle` hält fest, was passiert
-  ist.
+- **Alles andere:** Das Protokoll in `C:\ProgramData\StepOC\protokolle` hält
+  fest, was passiert ist und mit welchen Spannungen der PC lief.
 
 ## Auf eigene Gefahr
 
@@ -267,8 +285,8 @@ Dazu kommt der Treiber [PawnIO](https://pawnio.eu/).
 
 Im Repository liegen:
 
-- die PawnIO-Module `IntelMSR.bin` und `IntelMCHBAR.bin` (LGPL-2.1, der Wortlaut
-  liegt daneben). Ihr Quelltext liegt bei
+- die PawnIO-Module `IntelMSR.bin`, `IntelMCHBAR.bin`, `SmbusI801.bin` und
+  `LpcIO.bin` (LGPL-2.1, der Wortlaut liegt daneben). Ihr Quelltext liegt bei
   [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules).
 - `cc1.exe`, der C-Compiler aus GCC 16.2.0, für den Code-Test (GPL-3.0). Herkunft
   und Quelltext stehen in [`werkzeuge/gcc/LIZENZ.txt`](werkzeuge/gcc/LIZENZ.txt).
