@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # Versionsnummer: einzige Quelle für Konsole, Oberfläche und Paketname; wird bei jeder Änderung um 0.01 erhöht.
-$Script:Version = '0.51.6'
+$Script:Version = '0.60.1'
 
 # ============================================================== Rechte und Einzelinstanz
 
@@ -138,6 +138,7 @@ $Pfade.InpOutErgebnis = Join-Path $Pfade.Daten 'inpout-ergebnis.json'
 $Pfade.Profile     = Join-Path $Pfade.Daten 'profile.json'
 $Pfade.ProfilErgebnis = Join-Path $Pfade.Daten 'profil-ergebnis.json'
 $Pfade.PboStart    = Join-Path $Pfade.Daten 'pbo-start.json'
+$Pfade.BiosCo      = Join-Path $Pfade.Daten 'bios-co.json'
 $Pfade.Komponenten = Join-Path $Basis 'komponenten'
 $Pfade.YcBin       = Join-Path $Pfade.Komponenten 'y-cruncher\Binaries'
 $Pfade.P95Dir      = Join-Path $Pfade.Komponenten 'p95'
@@ -151,6 +152,7 @@ $Pfade.Werkzeuge   = Join-Path $Basis 'werkzeuge'
 $Pfade.RamTestExe  = Join-Path $Pfade.Werkzeuge 'ZenStep-RAM-Test.exe'
 $Pfade.CodeTest    = Join-Path $Pfade.Werkzeuge 'ZenStep-Code-Test.exe'
 $Pfade.CodeQuelle  = Join-Path $Pfade.Werkzeuge 'codetest\kompilat.c'
+$Pfade.LeerlaufTest = Join-Path $Pfade.Werkzeuge 'ZenStep-Leerlauf-Test.exe'
 $Pfade.Gcc         = Join-Path $Pfade.Werkzeuge 'gcc\cc1.exe'
 $Pfade.IntelModul  = Join-Path $Pfade.Werkzeuge 'IntelMSR.bin'
 $Pfade.IntelMchbar = Join-Path $Pfade.Werkzeuge 'IntelMCHBAR.bin'
@@ -866,7 +868,7 @@ public static class CoZugriff
     static string TabellenText(float[] werte, string mangel)
     {
         string version = "";
-        try { version = "Version 0x" + Convert.ToUInt32(Mitglied(Mitglied(cpu, "smu"), "TableVersion")).ToString("X6") + ", "; } catch { }
+        if (Tabellenversion() != 0) version = "Version 0x" + Tabellenversion().ToString("X6") + ", ";
         StringBuilder text = new StringBuilder(version + (werte == null ? 0 : werte.Length * 4) + " Byte");
         if (!string.IsNullOrEmpty(mangel) && mangel != "OK") text.Append(", " + mangel);
         text.Append(", erste Werte:");
@@ -874,17 +876,132 @@ public static class CoZugriff
         return text.ToString();
     }
 
+    static uint Tabellenversion()
+    {
+        try { return Convert.ToUInt32(Mitglied(Mitglied(cpu, "smu"), "TableVersion")); } catch { return 0; }
+    }
+
     // Lage von PPT-, TDC-, Temperatur- und EDC-Grenze/-Wert im Kopf der Leistungstabelle, je nach Tabellenversion.
-    // Zen 2/3 (Matisse, Vermeer) wie ryzen_monitor; Zen 4/5 (Raphael, Granite Ridge) beginnen mit STAPM,
-    // die EDC-Lage ist dort nicht gesichert und bleibt leer. Unbekannte Versionen: kein Kopf.
+    // Zen 2/3 (Matisse, Vermeer) wie ryzen_monitor; Zen 4/5 (Raphael, Granite Ridge) beginnen mit STAPM. Die EDC-Lage bei Zen 5 hat
+    // LibreHardwareMonitor an einem 9950X3D nachgemessen, bei Zen 4 liegt alles zwei Plätze davor. Unbekannte Versionen: kein Kopf.
     static int[] KopfIndizes()
     {
-        uint version = 0;
-        try { version = Convert.ToUInt32(Mitglied(Mitglied(cpu, "smu"), "TableVersion")); } catch { }
+        uint version = Tabellenversion();
         uint familie = version >> 16;
         if (familie == 0x24 || familie == 0x38) return new int[] { 0, 1, 2, 3, 4, 5, 8, 9 };
-        if (familie == 0x54 || familie == 0x62) return new int[] { 2, 3, 8, 9, 10, 11, -1, -1 };
+        if (familie == 0x62) return new int[] { 2, 3, 8, 9, 10, 11, 63, 51 };
+        if (version == 0x540004 || version == 0x540005 || version == 0x540104 || version == 0x540105) return new int[] { 2, 3, 8, 9, 10, 11, 61, 49 };
+        if (familie == 0x54) return new int[] { 2, 3, 8, 9, 10, 11, -1, -1 };
         return null;
+    }
+
+    // Reihen je Kern: { Plätze, Leistung, Spannung, Temperatur, Takt, wirksamer Takt, C0, CC1, CC6 }, jeweils der erste Index.
+    // Zen 3 wie ryzen_monitor, Zen 4 und Zen 5 wie LibreHardwareMonitor und BlackSharp.Hardware. Abgeschaltete Kerne behalten ihren Platz.
+    static int[] KernIndizes()
+    {
+        switch (Tabellenversion())
+        {
+            case 0x620205: case 0x621201: case 0x621202: return new int[] { 16, 301, 317, 333, 349, 365, 381, 397, 413 };
+            case 0x620105: case 0x621101: case 0x621102: return new int[] { 8, 301, 309, 317, 325, 333, 341, 349, 357 };
+            case 0x540004: return new int[] { 16, 293, 309, 325, 341, 357, 373, 389, 405 };
+            case 0x540005: return new int[] { 16, 296, 312, 328, 344, 360, 376, 392, 408 };
+            case 0x540104: return new int[] { 8, 293, 301, 309, 317, 325, 333, 341, 349 };
+            case 0x380804: return new int[] { 16, 169, 185, 201, 249, 265, 281, 297, 313 };
+            case 0x380805: return new int[] { 16, 172, 188, 204, 252, 268, 284, 300, 316 };
+            case 0x380904: return new int[] { 8, 169, 177, 185, 209, 217, 225, 233, 241 };
+            case 0x380905: return new int[] { 8, 172, 180, 188, 212, 220, 228, 236, 244 };
+        }
+        return null;
+    }
+
+    static readonly string[] kernReihen = new string[] { "leistung", "spannung", "temp", "takt", "wirksam", "c0", "cc1", "schlaf" };
+    static readonly double[] kernHoechst = new double[] { 200, 2, 125, 8, 8, 100.5, 100.5, 100.5 };
+
+    // Platz eines Kerns im Prozessor: CCD mal 8 plus Kern im CCD. Abgeschaltete Kerne behalten ihren Platz.
+    static int Platz(uint maske)
+    {
+        return (int)(maske >> 28) * 8 + (int)((maske >> 20) & 0xF);
+    }
+
+    public static int[] Plaetze()
+    {
+        lock (sperre)
+        {
+            Pruefen();
+            int[] plaetze = new int[masken.Length];
+            for (int i = 0; i < masken.Length; i++) plaetze[i] = Platz(masken[i]);
+            return plaetze;
+        }
+    }
+
+    static float[][] KernRoh(float[] t)
+    {
+        int[] k = KernIndizes();
+        if (k == null || t == null || masken == null) return null;
+        float[][] w = new float[kernReihen.Length][];
+        for (int r = 0; r < w.Length; r++)
+        {
+            w[r] = new float[masken.Length];
+            for (int i = 0; i < masken.Length; i++)
+            {
+                int index = k[r + 1] + Platz(masken[i]) % k[0];
+                if (index >= t.Length) return null;
+                w[r][i] = t[index];
+            }
+        }
+        return w;
+    }
+
+    // Die Werte gelten nur, wenn alles zusammenpasst: jeder im möglichen Bereich, der wärmste Kern nahe an Tctl und die drei
+    // Schlafzustände eines Kerns zusammen bei 100 Prozent. So fällt eine Tabelle mit anderer Lage auf und zeigt nichts Falsches.
+    static Dictionary<string, object> KernWerte(float[] t, object tctl)
+    {
+        float[][] roh = KernRoh(t);
+        if (roh == null || tctl == null) return null;
+        int n = masken.Length;
+        double warm = 0;
+        bool schlaf = true;
+        for (int i = 0; i < n; i++)
+        {
+            for (int r = 0; r < roh.Length; r++)
+                if (float.IsNaN(roh[r][i]) || roh[r][i] < -0.5 || roh[r][i] > kernHoechst[r]) return null;
+            warm = Math.Max(warm, roh[2][i]);
+            if (Math.Abs(roh[5][i] + roh[6][i] + roh[7][i] - 100) > 5) schlaf = false;
+        }
+        if (Math.Abs(warm - (double)tctl) > 25) return null;
+        Dictionary<string, object> werte = new Dictionary<string, object>();
+        for (int r = 0; r < roh.Length; r++)
+        {
+            if (r >= 5 && !schlaf) continue;
+            object[] reihe = new object[n];
+            for (int i = 0; i < n; i++)
+            {
+                // 0 Grad und 0 Volt heißen: keine Angabe zu diesem Kern.
+                if (r < 5 && roh[r][i] <= 0) continue;
+                reihe[i] = Math.Round(r == 3 || r == 4 ? roh[r][i] * 1000.0 : roh[r][i], r == 1 ? 3 : r == 3 || r == 4 ? 0 : 1);
+            }
+            werte[kernReihen[r]] = reihe;
+        }
+        return werte;
+    }
+
+    // Die rohen Zahlen fürs Protokoll, damit sich die Lage der Felder an einem echten Prozessor nachprüfen lässt.
+    public static string KernText()
+    {
+        lock (sperre)
+        {
+            float[] t = tabelleWerte;
+            if (t == null) return "";
+            StringBuilder text = new StringBuilder("Stelle");
+            foreach (int i in new int[] { 26, 48, 49, 50, 51, 52, 61, 62, 63, 64, 275, 277, 284 }) if (i < t.Length) text.Append(" " + i + "=" + t[i].ToString("G5", System.Globalization.CultureInfo.InvariantCulture));
+            float[][] roh = KernRoh(t);
+            for (int r = 0; roh != null && r < roh.Length; r++)
+            {
+                text.Append(" | " + kernReihen[r]);
+                foreach (float w in roh[r]) text.Append(" " + w.ToString("G4", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return text.ToString();
+        }
     }
 
     // Temperaturen, Leistungstabelle (PPT/TDC/EDC, Takte, Spannungen) und Kern-VID.
@@ -905,6 +1022,7 @@ public static class CoZugriff
             {
                 foreach (string name in tabellenWerte) werte[name] = Zahl(Mitglied(tabelle, name), 4);
                 float[] t = tabelleWerte;
+                werte["kerne"] = KernWerte(t, tctl);
                 int[] k = KopfIndizes();
                 object thmGrenze = k == null ? null : Feld(t, k[4], 40, 125);
                 object thm = k == null ? null : Feld(t, k[5], 1, 130);
@@ -917,7 +1035,9 @@ public static class CoZugriff
                     werte["ppt"] = Feld(t, k[1], 0, 1500);
                     werte["tdcGrenze"] = Feld(t, k[2], 10, 1000);
                     werte["tdc"] = Feld(t, k[3], 0, 1500);
-                    werte["edcGrenze"] = Feld(t, k[6], 10, 1000);
+                    // Die Grenze ist immer eine ganze Zahl. Alles andere ist ein fremdes Feld.
+                    object edcGrenze = Feld(t, k[6], 10, 1000);
+                    werte["edcGrenze"] = edcGrenze != null && Math.Abs(t[k[6]] - Math.Round(t[k[6]])) < 0.01 ? edcGrenze : null;
                     werte["edc"] = Feld(t, k[7], 0, 1500);
                     werte["thmGrenze"] = thmGrenze;
                 }
@@ -3675,6 +3795,38 @@ function Get-IntelTestLps([int]$einheit, [int]$teil, [int]$threads) {
 }
 
 # Logische Prozessoren eines Kerns (Windows nummeriert bei SMT 2k und 2k+1)
+# Kurzer Name einer Einheit für Aufzählungen, bei Intel etwa „P3“.
+function Get-EinheitKurz([int]$index) {
+    if ($Cpu.intel -and $index -ge 0 -and $index -lt @($Cpu.einheiten).Count) { return [string]$Cpu.einheiten[$index].kurz }
+    return ('Kern ' + $index)
+}
+
+# Alle Kerne mit ihrer Einheit und ihren logischen Prozessoren. Bei Intel gehören zu einer E-Gruppe vier Kerne, bei AMD ist jeder
+# Kern eine eigene Einheit.
+function Get-AlleKerne {
+    $liste = New-Object System.Collections.ArrayList
+    if ($Cpu.intel) {
+        for ($i = 0; $i -lt [int]$Cpu.einheitenAnzahl; $i++) {
+            foreach ($k in @($Cpu.einheiten[$i].kerne)) { [void]$liste.Add(@{ einheit = $i; lps = @(@($k.lps) | ForEach-Object { [int]$_ }) }) }
+        }
+    } else {
+        for ($i = 0; $i -lt [int]$Cpu.kerne; $i++) { $lps = Get-KernLps $i 2; [void]$liste.Add(@{ einheit = $i; lps = @($lps) }) }
+    }
+    return ,$liste.ToArray()
+}
+
+function Get-KernZahl {
+    $alle = Get-AlleKerne
+    return @($alle).Count
+}
+
+# Einheit zu einem logischen Prozessor; $null, wenn es ihn nicht gibt.
+function Get-EinheitZuLp([int]$lp) {
+    $alle = Get-AlleKerne
+    foreach ($k in @($alle)) { if (@($k.lps) -contains $lp) { return [int]$k.einheit } }
+    return $null
+}
+
 function Get-KernLps([int]$kern, [int]$threads) {
     if ($Cpu.smt) {
         $erster = 2 * $kern
@@ -3758,6 +3910,8 @@ function Get-StandardEinstellungen {
             fehlerWiederholen  = $true
             endwerteAnwenden   = $true
         }
+        # ZenStep: letzter Abschnitt der Endprüfung und ihre Dauer („einmal“ oder „nacht“)
+        endpruefung     = @{ leerlaufMinuten = 30; dauer = 'einmal'; stunden = 8 }
         pruefen         = @{ zyklen = 1; beiFehlerAnhalten = $false; nurUebertaktet = $true }
         lastwechsel     = @{ aktiv = $true }
         codetest        = @{ compiler = $true; volllastMinuten = 60 }
@@ -3831,6 +3985,10 @@ function Test-Einstellungen($e) {
     $a.vt3Minuten = [int]([Math]::Ceiling((Limit-Zahl $a.vt3Minuten 0 480 30) / 5.0) * 5)
     $a.fehlerWiederholen = ConvertTo-Bool $a.fehlerWiederholen $true
     $a.endwerteAnwenden = ConvertTo-Bool $a.endwerteAnwenden $true
+
+    $e.endpruefung.leerlaufMinuten = Limit-Zahl $e.endpruefung.leerlaufMinuten 0 240 30
+    if (@('einmal', 'nacht') -notcontains [string]$e.endpruefung.dauer) { $e.endpruefung.dauer = 'einmal' }
+    $e.endpruefung.stunden = Limit-Zahl $e.endpruefung.stunden 2 24 8
 
     $e.pruefen.zyklen = Limit-Zahl $e.pruefen.zyklen 0 10000 1
     $e.pruefen.beiFehlerAnhalten = ConvertTo-Bool $e.pruefen.beiFehlerAnhalten $false
@@ -3946,6 +4104,7 @@ function Update-Voraussetzungen([switch]$Erzwingen) {
         native        = $Script:NativeOk
         intelModul    = (Test-Path -LiteralPath $Pfade.IntelModul)
         codetest      = (Test-Path -LiteralPath $Pfade.CodeTest)
+        leerlauftest  = (Test-Path -LiteralPath $Pfade.LeerlaufTest)
         compiler      = [string](Find-Compiler).pfad
         compilerName  = [string](Find-Compiler).name
         recht         = (Get-SeitenRecht)
@@ -4058,7 +4217,16 @@ function Update-Messwerte {
 
     # Taktproben für den laufenden Test bzw. Benchmark sammeln
     $job = $Script:Job
-    if ($job -and ([DateTime]::Now - $job.start).TotalSeconds -gt 5 -and $takt[[int]$job.kern] -gt 0 -and (-not $job.lastwechsel -or $last[[int]$job.kern] -ge 50)) {
+    if ($job -and $null -ne $job.taktLp) {
+        # Volllastprüfung: Takt je Kern, damit jeder seinen eigenen Mittelwert bekommt.
+        if (([DateTime]::Now - $job.start).TotalSeconds -gt 5) {
+            foreach ($teil in @($job.teile)) {
+                $kern = [int]$teil.kern
+                $lp = [int]@($teil.lps)[0]
+                if ($takt[$kern] -gt 0 -and $last[$kern] -ge 50) { $job.taktLp[$lp] += $takt[$kern]; $job.taktLpAnzahl[$lp]++ }
+            }
+        }
+    } elseif ($job -and $null -ne $job.kern -and ([DateTime]::Now - $job.start).TotalSeconds -gt 5 -and $takt[[int]$job.kern] -gt 0 -and (-not $job.lastwechsel -or $last[[int]$job.kern] -ge 50)) {
         $job.taktSumme += $takt[[int]$job.kern]
         $job.taktAnzahl++
     }
@@ -4456,6 +4624,64 @@ function Write-Tabellenstand([bool]$gelesen) {
     Write-Ereignis 'warnung' 'Die Leistungstabelle des Prozessors lässt sich gerade nicht lesen. PPT, TDC, FCLK und SoC-Spannung fehlen deshalb. Curve Optimizer und Tests laufen normal.'
 }
 
+# Je Programmstart einmal in Ruhe, im Einzeltest, unter Volllast und im Leerlauf: die rohen Werte je Kern, nur ins Protokoll.
+function Write-Kernstand($job) {
+    $wann = 'in Ruhe'
+    if ($job) {
+        if (([DateTime]::Now - $job.start).TotalSeconds -lt 60) { return }
+        if ([string]$job.programm -eq 'leerlauftest') { $wann = 'in der Leerlaufprüfung' }
+        elseif ($null -ne $job.kern) { $wann = 'beim Test von Kern ' + $job.kern }
+        else { $wann = 'unter Volllast' }
+    }
+    $art = $wann -replace ' \d+$', ''
+    if (@($Script:KernstandGemeldet) -contains $art) { return }
+    $text = [CoZugriff]::KernText()
+    if (-not $text) { return }
+    $Script:KernstandGemeldet = @($Script:KernstandGemeldet) + $art
+    Write-Log 'info' ('Leistungstabelle ' + $wann + ': ' + $text)
+}
+
+# Der geprüfte Kern: höchste Temperatur, dazu Takt, wirksamer Takt, Spannung und Leistung im Mittel. Im Leerlauf zählt der Anteil
+# im Tiefschlaf, gemittelt über alle Kerne.
+function Add-Kernprobe($job, $kerne) {
+    if (([DateTime]::Now - $job.start).TotalSeconds -le 5) { return }
+    if ([string]$job.programm -eq 'leerlauftest') {
+        $anteile = @(@($kerne.schlaf) | Where-Object { $null -ne $_ })
+        if ($anteile.Count -eq 0) { return }
+        $summe = 0.0
+        foreach ($a in $anteile) { $summe += [double]$a }
+        $job.schlafSumme = [double]$job.schlafSumme + $summe / $anteile.Count
+        $job.schlafAnzahl = [int]$job.schlafAnzahl + 1
+        return
+    }
+    if ($null -eq $job.kern) { return }
+    $nr = [int]$job.kern
+    if ($null -eq $job.probe) { $job.probe = @{ anzahl = 0; temp = 0.0; takt = 0.0; wirksam = 0.0; spannung = 0.0; leistung = 0.0; c0 = 0.0 } }
+    $p = $job.probe
+    $grad = @($kerne.temp)[$nr]
+    if ($null -ne $grad -and [double]$grad -gt [double]$p.temp) { $p.temp = [double]$grad }
+    # Zwischen zwei Lastwechseln schläft der Kern kurz, solche Momente zählen nicht.
+    $c0 = @($kerne.c0)[$nr]
+    if ($null -eq $c0 -or [double]$c0 -lt 50) { return }
+    foreach ($name in @('takt', 'wirksam', 'spannung', 'leistung')) { if ($null -eq @($kerne[$name])[$nr]) { return } }
+    $p.anzahl = [int]$p.anzahl + 1
+    $p.c0 = [double]$p.c0 + [double]$c0
+    foreach ($name in @('takt', 'wirksam', 'spannung', 'leistung')) { $p[$name] = [double]$p[$name] + [double]@($kerne[$name])[$nr] }
+}
+
+# Nur ins Protokoll: Liegt der wirksame Takt deutlich unter dem Takt, den die SMU vorgibt, streckt der Prozessor ihn, weil die
+# Spannung knapp ist. Der Test besteht dann trotzdem.
+function Write-Kernprobe([string]$name, $p) {
+    if ($null -eq $p -or [int]$p.anzahl -lt 3) { return }
+    $n = [double]$p.anzahl
+    Write-Log 'info' ($name + ' laut SMU: Takt ' + [int][Math]::Round([double]$p.takt / $n) + ' MHz, wirksam ' + [int][Math]::Round([double]$p.wirksam / $n) + ' MHz, C0 ' + ([double]$p.c0 / $n).ToString('0.0', $Script:Deutsch) + ' %, ' + ([double]$p.spannung / $n).ToString('0.000', $Script:Deutsch) + ' V, ' + ([double]$p.leistung / $n).ToString('0.0', $Script:Deutsch) + ' W, max ' + ([double]$p.temp).ToString('0.0', $Script:Deutsch) + ' °C (' + [int]$p.anzahl + ' Messungen)')
+}
+
+function Get-SchlafAnteil($job) {
+    if ($null -eq $job -or [int]$job.schlafAnzahl -lt 3) { return $null }
+    return [int][Math]::Round([double]$job.schlafSumme / [int]$job.schlafAnzahl)
+}
+
 # Alle 2 Sekunden: Temperaturen, PPT/TDC/EDC, Takte, Spannungen; Spitzenwerte und Temperaturgrenze für den laufenden Test.
 function Update-SmuMessung {
     if (-not $Script:NativeOk -or -not [CoZugriff]::Bereit) { return }
@@ -4466,18 +4692,29 @@ function Update-SmuMessung {
         return
     }
     $messung.zeit = Get-Zeitstempel
+    # Von den Werten je Kern braucht die Oberfläche nur die Temperatur. Der laufende Test sammelt seine eigenen.
+    $kerne = $null
+    if ($messung.kerne) { $kerne = ConvertTo-Tabelle $messung.kerne; $messung.kernTemp = $kerne.temp }
+    [void]$messung.Remove('kerne')
     $Script:Smu = $messung
     Write-Tabellenstand ([bool]$messung.tabelle)
     $job = $Script:Job
+    if ($messung.tabelle) { Write-Kernstand $job }
     if ($job) {
+        if ($kerne) { Add-Kernprobe $job $kerne }
         if ($null -ne $messung.tctl -and [double]$messung.tctl -gt [double]$job.tempMax) { $job.tempMax = [double]$messung.tctl }
         if ($null -ne $messung.ppt -and [double]$messung.ppt -gt [double]$job.pptMax) { $job.pptMax = [double]$messung.ppt }
+        # Mittlerer Verbrauch eines Abschnitts der Volllastprüfung; wattAb liegt so weit hinter dem Start, dass sich die Last eingependelt hat.
+        if ($null -ne $messung.ppt -and $null -ne $job.wattAb -and [DateTime]::Now -ge $job.wattAb) {
+            $job.wattSumme = [double]$job.wattSumme + [double]$messung.ppt
+            $job.wattAnzahl = [int]$job.wattAnzahl + 1
+        }
         $grenze = [int]$Script:Einst.grenzen.temperatur
         if ($grenze -gt 0 -and $null -ne $messung.tctl -and [double]$messung.tctl -ge $grenze) { $job.tempUeber = [double]$messung.tctl }
     }
 }
 
-# Boost-Grenze und PBO-Skalar lesen; beim ersten Mal nach einem Neustart die Startwerte festhalten.
+# Boost-Grenze und PBO-Skalar lesen; beim ersten Mal nach einem Neustart die Startwerte festhalten, dazu die CO-Werte aus dem BIOS.
 function Update-PboGrenzen {
     if (-not $Script:NativeOk -or -not [CoZugriff]::Bereit) { return }
     try { $grenzen = ConvertTo-Tabelle ([CoZugriff]::Grenzen()) } catch { return }
@@ -4491,6 +4728,9 @@ function Update-PboGrenzen {
         $alt = ConvertFrom-Zeitstempel $gespeichert.boot
         $aktuell = ConvertFrom-Zeitstempel $boot
         $gleicherStart = ($null -ne $alt -and $null -ne $aktuell -and [Math]::Abs(($alt - $aktuell).TotalSeconds) -lt 120)
+        # Zwei Neustarts kurz nacheinander: Was vor diesem Start aufgeschrieben wurde, gehört zum vorigen.
+        $notiert = ConvertFrom-Zeitstempel $gespeichert.zeit
+        if ($gleicherStart -and $null -ne $notiert -and $aktuell -gt $notiert) { $gleicherStart = $false }
     }
     $smu = $Script:Smu
     if ($null -eq $smu) { $smu = @{} }
@@ -4502,11 +4742,13 @@ function Update-PboGrenzen {
             $wert = $smu[$name + 'Grenze']
             if ($null -eq $Script:PboStart[$name] -and $null -ne $wert) { $Script:PboStart[$name] = $wert; $ergaenzt = $true }
         }
-        if ($ergaenzt) { try { Write-Json $Pfade.PboStart @{ boot = [string]$gespeichert.boot; werte = $Script:PboStart } } catch { } }
+        if ($ergaenzt) { try { Write-Json $Pfade.PboStart @{ boot = [string]$gespeichert.boot; zeit = $gespeichert.zeit; werte = $Script:PboStart } } catch { } }
         return
     }
-    $Script:PboStart = @{ ppt = $smu.pptGrenze; tdc = $smu.tdcGrenze; edc = $smu.edcGrenze; skalar = $grenzen.skalar; fmax = $grenzen.fmax }
-    try { Write-Json $Pfade.PboStart @{ boot = $boot; werte = $Script:PboStart } } catch { }
+    $co = $null
+    try { $co = Get-CoWerte } catch { }
+    $Script:PboStart = @{ ppt = $smu.pptGrenze; tdc = $smu.tdcGrenze; edc = $smu.edcGrenze; skalar = $grenzen.skalar; fmax = $grenzen.fmax; co = $co }
+    try { Write-Json $Pfade.PboStart @{ boot = $boot; zeit = Get-Zeitstempel; werte = $Script:PboStart } } catch { }
 }
 
 # Leistungsrang je Kern (CPPC): Rang 1 bekommt den goldenen, Rang 2 den silbernen Stern.
@@ -4574,6 +4816,7 @@ function Set-PboGrenzen($daten) {
     if ($Script:Lauf -and $Script:Lauf.status -eq 'laeuft') { throw 'Während eines Laufs lassen sich die Grenzen nicht ändern.' }
     if ($Script:Bench -and $Script:Bench.status -eq 'laeuft') { throw 'Während eines Benchmarks lassen sich die Grenzen nicht ändern.' }
     Set-PboWerte $daten.ppt $daten.tdc $daten.edc $daten.skalar $daten.fmax
+    Set-Laufeingriff $true
     Write-Ereignis 'info' ('PBO-Grenzen gesetzt (gültig bis zum Neustart): ' + (Format-Grenzen) + '.')
 }
 
@@ -5180,6 +5423,7 @@ function Use-Profil([string]$name) {
     $profil = Find-Profil $daten $name
     if ($null -eq $profil) { throw ('Profil „' + $name + '“ gibt es nicht.') }
     Invoke-Profil $profil
+    if (-not $Cpu.intel) { Set-Laufeingriff ($profil.pbo -is [hashtable]) }
     if ([string]$daten.automatik.name -ieq [string]$profil.name) {
         $daten.automatik.zuletzt = Get-Zeitstempel
         Save-Profile $daten
@@ -6066,8 +6310,10 @@ function Get-VolllastGesamt($einst) { return ((Get-Vt3Minuten $einst) + (Get-Vol
 
 # Umfang für die Meldungen, etwa „40 min (30 min VT3 mit großem Speicher, danach 10 min die gewählten Tests)“.
 function Get-VolllastUmfang($einst) {
-    $vt3 = Get-Vt3Minuten $einst
-    $rest = Get-VolllastMinuten $einst
+    return (Format-VolllastUmfang (Get-Vt3Minuten $einst) (Get-VolllastMinuten $einst))
+}
+
+function Format-VolllastUmfang([int]$vt3, [int]$rest) {
     if ($vt3 -le 0) { return ([string]$rest + ' min') }
     if ($rest -le 0) { return ([string]$vt3 + ' min VT3 mit großem Speicher') }
     return ([string]($vt3 + $rest) + ' min (' + $vt3 + ' min VT3 mit großem Speicher, danach ' + $rest + ' min die gewählten Tests)')
@@ -6291,7 +6537,7 @@ function Read-LogNeu($job) {
 $Script:YcFehlerMuster = '(?i)error\(s\)|errors? encountered|exception encountered|^\s*failed\s+test'
 
 function Test-Fehlerzeile([string]$programm, [string]$zeile) {
-    if ($programm -eq 'codetest') { return ($zeile -match '^FEHLER') }
+    if ($programm -eq 'codetest' -or $programm -eq 'leerlauftest') { return ($zeile -match '^FEHLER') }
     if ($programm -eq 'prime95') {
         if ($zeile -match '(?i)\b0 errors\b') { return $false }
         return ($zeile -match '(?i)error|failure|illegal|rounding was|sum\(inputs\)')
@@ -6366,6 +6612,16 @@ function Read-JobZeilen($job) {
         if ($job.programm -eq 'codetest' -and $zeile -match '^STAND\s+(\S+)\s+runden=(\d+)\s+speicher=(\d+)\s+kompilate=(\d+)') {
             $job.test = $Matches[1]; $job.runden = [long]$Matches[2]; $job.kompilate = [int]$Matches[4]; $job.bestanden = [int]$Matches[4]
             continue
+        }
+        # Leerlauf-Test: STAND-Zeilen alle 5 s mit Muster, Zahl der Weckrufe, Last je Kern in Promille und Takt in den Aufgaben.
+        if ($job.programm -eq 'leerlauftest') {
+            if ($zeile -match '^STAND\s+(\S+)\s+aufwachen=(\d+)\s+aufgaben=(\d+)\s+last=(\d+)\s+takt=(\d+)-(\d+)') {
+                $job.test = $Matches[1]; $job.aufwachen = [long]$Matches[2]; $job.aufgaben = [long]$Matches[3]; $job.last = [int]$Matches[4]
+                $job.taktTief = [int]$Matches[5]; $job.taktHoch = [int]$Matches[6]
+                continue
+            }
+            if ($zeile -match '^KERN LP (\d+) aufwachen=(\d+) aufgaben=(\d+) takt=(\d+)-(\d+)') { $job.jeLp[$Matches[1]] = @{ aufwachen = [long]$Matches[2]; tief = [int]$Matches[4]; hoch = [int]$Matches[5] }; continue }
+            if ($zeile -match '^ENDE\b') { $job.fertig = $true; continue }
         }
         # Code-Test: Ein HINWEIS betrifft die Umgebung (etwa ein Compiler, der sich nicht starten lässt), nicht den Kern.
         # Er steht im Protokoll und zählt nie als Fehler.
@@ -6451,6 +6707,7 @@ function Get-AbsturzName($code) {
 function Get-ProgrammName([string]$programm) {
     if ($programm -eq 'prime95') { return 'Prime95' }
     if ($programm -eq 'codetest') { return 'Der Code-Test' }
+    if ($programm -eq 'leerlauftest') { return 'Der Leerlauf-Test' }
     return 'y-cruncher'
 }
 
@@ -6736,6 +6993,11 @@ function Update-AlterLauf($lauf) {
         $code.volllastMinuten = [int]$auto.volllastMinuten
         $geaendert = $true
     }
+    # Leerlauf und „über Nacht“ gibt es seit v0.60.0.
+    if ($null -eq $lauf.einstellungen.endpruefung) {
+        $lauf.einstellungen.endpruefung = Copy-Tief $Script:Einst.endpruefung
+        $geaendert = $true
+    }
     if ($Cpu.intel -and [int]$auto.sicherheitsabstand -gt 0) {
         $alt = [int]$auto.sicherheitsabstand
         $auto.sicherheitsabstand = 0
@@ -6764,11 +7026,28 @@ function Restore-LaufNachStart {
     # Der Pfad stammt womöglich noch aus einem anderen Datenordner.
     if ($lauf.logDatei) { $lauf.logDatei = Join-Path $Pfade.Protokolle ([System.IO.Path]::GetFileName([string]$lauf.logDatei)) }
     Update-AlterLauf $lauf
-    if ([string]$lauf.status -eq 'pausiert') { Reset-Volllast $lauf.volllast }
+    if ([string]$lauf.status -eq 'pausiert') { Reset-Volllast $lauf.volllast; Reset-Leerlauf $lauf.leerlauf }
     if ($lauf.status -ne 'laeuft') { return }
     $bootzeit = $null
     try { $bootzeit = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime } catch { }
-    if ($lauf.aktuell -and $lauf.aktuell.alle) {
+    if ($lauf.aktuell -and $lauf.aktuell.alle -and [string]$lauf.phase -eq 'leerlauf') {
+        # Leerlauf: Ein Absturz zählt für den Kern, den Windows nennt, sonst für alle geprüften.
+        $zeit = ConvertFrom-Zeitstempel $lauf.aktuell.zeit
+        $lauf.aktuell = $null
+        if ($bootzeit -and $zeit -and $bootzeit -gt $zeit) {
+            $info = Get-AbsturzInfo $zeit
+            if ($info.unerwartet) {
+                $Script:FehlerZusatz = @{ job = $null; ort = ''; teil = ''; bericht = (Get-LaufBericht $zeit) }
+                if ($Script:FehlerZusatz.bericht) { $info.kerne = @($info.kerne) + @($Script:FehlerZusatz.bericht.einheiten) }
+                Register-LeerlaufAbsturz $info
+                $Script:FehlerZusatz = $null
+            }
+            else { Write-Ereignis 'warnung' 'Der Rechner wurde während der Leerlaufprüfung neu gestartet, ohne dass ein Absturz protokolliert wurde. Sie beginnt von vorn.' }
+        } else {
+            Write-Ereignis 'info' 'Die Leerlaufprüfung wurde unterbrochen und beginnt von vorn.'
+        }
+        Reset-Leerlauf $lauf.leerlauf
+    } elseif ($lauf.aktuell -and $lauf.aktuell.alle) {
         # Volllastprüfung: Ein Absturz zählt für die Einheit, die WHEA nennt; sonst endet die Prüfung ohne Änderung.
         $zeit = ConvertFrom-Zeitstempel $lauf.aktuell.zeit
         $lauf.aktuell = $null
@@ -7058,6 +7337,7 @@ function Start-Lauf([string]$modus, [bool]$nurVolllast = $false) {
         logDatei = (Join-Path $Pfade.Protokolle ($id + '_' + $modus + '.log')); nurVolllast = $nurVolllast
     }
     if ($nurVolllast) { $Script:Lauf.logDatei = Join-Path $Pfade.Protokolle ($id + '_volllast.log') }
+    Set-Laufumfeld 'start'
     $Script:FortsetzenUm = $null
     $modusText = @{ pruefen = 'Prüfen'; absichern = 'Absichern'; ausloten = 'Ausloten' }[$modus]
     $programmText = 'y-cruncher'
@@ -7091,6 +7371,8 @@ function Start-Lauf([string]$modus, [bool]$nurVolllast = $false) {
         Write-Ereignis 'info' ('Lauf gestartet: ' + $modusText + ' mit ' + $programmText + ', ' + $umfang + ', ' + [Math]::Round((Get-Laufzeit $einst) / 60.0, 1).ToString($Script:Deutsch) + ' min je Test' + $wechselText + '.')
     }
     if ($mitCo) { Write-Ereignis 'info' ('Startwerte: ' + (Format-WertListe $start)) }
+    $plan = Get-Endplan $Script:Lauf
+    if ($plan) { [void]$hinweise.Add($plan) }
     foreach ($hinweis in $hinweise) { Write-Ereignis 'info' $hinweis }
     $messbar = ($Script:NativeOk -and [CoZugriff]::Bereit)
     if ($Cpu.intel) { $messbar = ($Script:NativeOk -and [IntelSteuerung]::Bereit) }
@@ -7117,6 +7399,8 @@ function Get-NaechsterKern {
         $lauf.weiterEinheit = $null
         if (-not $lauf.kerne[$kern].instabil -and -not ($lauf.phase -eq 'suche' -and $lauf.kerne[$kern].fertig)) { return $kern }
     }
+    # Über Nacht: Ist die Zeit um, endet die laufende Runde nach dem aktuellen Test.
+    if (-not $Cpu.intel -and $lauf.phase -ne 'suche' -and (Get-Endrest $lauf) -le 0) { return $null }
     $reihe = @($lauf.reihenfolge)
     $anzahl = $reihe.Count
     if ($anzahl -eq 0) { return $null }
@@ -7136,6 +7420,8 @@ function Get-NaechsterKern {
         if ([int]$lauf.pos -ge $anzahl) {
             if ($lauf.phase -eq 'pruefen') {
                 $soll = [int]$lauf.einstellungen.pruefen.zyklen
+                # Ohne Ende hieße über Nacht, dass Volllast und Leerlauf nie an die Reihe kommen.
+                if ($soll -le 0 -and (Test-Nacht $lauf)) { $soll = 1 }
                 if ($soll -gt 0 -and [int]$lauf.zyklus -ge $soll) { return $null }
             } else {
                 if ($lauf.zyklusFehler) { $lauf.fehlerfreieZyklen = 0 } else { $lauf.fehlerfreieZyklen = [int]$lauf.fehlerfreieZyklen + 1 }
@@ -7171,7 +7457,7 @@ function Get-CoVektor([int]$kern) {
         $kd = $lauf.kerne[$i]
         # Endprüfung: Ergebniswerte; Einheiten eines späteren Blocks (Intel: E-Gruppen bei der P-Endprüfung) noch mit Startwert.
         # Volllastprüfung: alle Ergebniswerte, Einheiten außerhalb des Laufs mit ihrem Startwert.
-        if ($lauf.phase -eq 'validierung' -or $lauf.phase -eq 'volllast') {
+        if (@('validierung', 'volllast', 'leerlauf') -contains [string]$lauf.phase) {
             if ($null -ne $kd.ergebnis) { $vektor[$i] = [int]$kd.ergebnis } else { $vektor[$i] = [int]$kd.start }
             continue
         }
@@ -7295,13 +7581,14 @@ function Step-Lauf {
         Write-Ereignis 'info' 'Der Lauf wird fortgesetzt.'
     }
     if ([string]$lauf.phase -eq 'volllast') { Step-Volllast; return }
+    if ([string]$lauf.phase -eq 'leerlauf') { Step-Leerlauf; return }
     if ($null -eq $Script:Job) {
         $kern = Get-NaechsterKern
         # Ende der Suche: Endprüfung. Ende eines Blocks: nächster Block (Intel: erst P-Kerne, dann E-Gruppen),
         # Volllastprüfung oder Laufende.
         for ($schritt = 0; $null -eq $kern -and $schritt -lt 4; $schritt++) {
             if ($lauf.phase -eq 'suche') { Enter-Validierung } else { Complete-Block }
-            if ($lauf.status -ne 'laeuft' -or [string]$lauf.phase -eq 'volllast') { return }
+            if ($lauf.status -ne 'laeuft' -or @('volllast', 'leerlauf') -contains [string]$lauf.phase) { return }
             $kern = Get-NaechsterKern
         }
         if ($null -eq $kern) { Complete-Lauf; return }
@@ -7347,7 +7634,7 @@ function Step-Lauf {
         if (Complete-IntelTeiltest $kern $wert ([bool]$ergebnis.ok) $lp $takt $dauer ([double]$job.tempMax)) { Save-Lauf; return }
     }
     $Script:FehlerZusatz = @{ job = $job; ort = [string]$ergebnis.ort; teil = [string]$ergebnis.teil; bericht = $null }
-    Register-Testergebnis $kern $wert ([bool]$ergebnis.ok) ([string]$ergebnis.typ) ([string]$ergebnis.grund) $takt $dauer ([double]$job.tempMax) ([double]$job.pptMax) $lp
+    Register-Testergebnis $kern $wert ([bool]$ergebnis.ok) ([string]$ergebnis.typ) ([string]$ergebnis.grund) $takt $dauer ([double]$job.tempMax) ([double]$job.pptMax) $lp $job.probe
     $Script:FehlerZusatz = $null
     Complete-BuchTest 1 @(,@{ kern = $kern; lp = $lp }) $dauer
     Save-Lauf
@@ -7408,7 +7695,7 @@ function Add-Verlauf($kd, $eintrag) {
     $kd.verlauf = $verlauf.ToArray()
 }
 
-function Register-Testergebnis([int]$kern, [int]$wert, [bool]$ok, [string]$typ, [string]$grund, [int]$takt, [int]$dauer, [double]$tmax = 0, [double]$pmax = 0, $lp = $null) {
+function Register-Testergebnis([int]$kern, [int]$wert, [bool]$ok, [string]$typ, [string]$grund, [int]$takt, [int]$dauer, [double]$tmax = 0, [double]$pmax = 0, $lp = $null, $probe = $null) {
     $lauf = $Script:Lauf
     $kd = $lauf.kerne[$kern]
     $auto = $lauf.einstellungen.automatik
@@ -7420,7 +7707,12 @@ function Register-Testergebnis([int]$kern, [int]$wert, [bool]$ok, [string]$typ, 
         Set-IntelTeilZustand $kern $lp $ok $wert
         $kd.teil = 0
     }
+    # Die eigene Temperatur des Kerns, wenn die Leistungstabelle sie nennt. Sonst gilt die des ganzen Prozessors.
+    $warm = $tmax
+    if ($probe -and [double]$probe.temp -gt 0) { $warm = [double]$probe.temp; $eintrag.ktemp = [Math]::Round($warm, 1) }
     Add-Verlauf $kd $eintrag
+
+    if ([string]$lauf.phase -ne 'suche') { Add-Endzeit $dauer $ok }
 
     $name = Get-EinheitName $kern
     if ($Cpu.intel -and $null -ne $lp -and $Cpu.einheiten[$kern].art -eq 'E') { $name += (', LP ' + $lp) }
@@ -7430,7 +7722,7 @@ function Register-Testergebnis([int]$kern, [int]$wert, [bool]$ok, [string]$typ, 
         $kd.bestanden = [int]$kd.bestanden + 1
         $taktText = ''
         if ($takt -gt 0) { $taktText = ', Ø ' + (Format-Takt $takt) }
-        if ($tmax -gt 0) { $taktText += (', max ' + [int][Math]::Round($tmax) + ' °C') }
+        if ($warm -gt 0) { $taktText += (', max ' + [int][Math]::Round($warm) + ' °C') }
         Write-Ereignis 'ok' ($name + ' bestanden' + $wertText + $taktText + '.') $kern
         Add-LaufErfolg $kern $wert $false
     } else {
@@ -7439,6 +7731,8 @@ function Register-Testergebnis([int]$kern, [int]$wert, [bool]$ok, [string]$typ, 
         Write-Ereignis 'fehler' ($name + ' fehlgeschlagen' + $wertText + ': ' + $grund) $kern
         Add-LaufFehlschlag $kern $lp $typ $grund $wert $takt $dauer $tmax $pmax
     }
+
+    Write-Kernprobe ($name + $wertText) $probe
 
     switch ([string]$lauf.phase) {
         'pruefen' {
@@ -7586,7 +7880,7 @@ function Complete-Block {
     $lauf = $Script:Lauf
     $naechster = [int]$lauf.block + 1
     if ($null -eq $lauf.bloecke -or $naechster -ge @($lauf.bloecke).Count) {
-        if ((Test-VolllastVorgesehen $lauf) -and [string]$lauf.phase -ne 'volllast') { Enter-Volllast } else { Complete-Lauf }
+        if ([string]$lauf.phase -ne 'volllast' -and (Test-AbschnittDran $lauf 'volllast')) { Enter-Volllast } else { Complete-Endabschnitt }
         return
     }
     $alt = @($lauf.bloecke)[[int]$lauf.block]
@@ -7604,11 +7898,475 @@ function Complete-Block {
     Save-Lauf
 }
 
-# ============================================================== Volllastprüfung (Intel)
+# ============================================================== Endprüfung in drei Abschnitten (AMD)
+# Ein Curve-Optimizer-Wert verschiebt die Spannung über die ganze Kurve. Einzeln läuft ein Kern mit seinem höchsten Takt, unter
+# Volllast mit mittlerem, und im Leerlauf zählen niedriger Takt und das Aufwachen aus dem Ruhezustand. Die Endprüfung von ZenStep
+# kommt deshalb an allen drei Stellen vorbei, immer mit allen Werten gleichzeitig: erst jeder Kern einzeln, dann alle Kerne unter
+# Volllast, zuletzt der Leerlauf. Ein Fehler hebt den Wert des Kerns um einen feinen Schritt an, beim Prüfen wird er nur gemeldet.
+# Mit der Dauer „über Nacht“ laufen die Abschnitte reihum, bis die eingestellten Stunden geprüft sind, mindestens eine ganze Runde.
+
+# sekunden: geprüfte Zeit, seit: davon nach dem letzten Fehler, rundeAb: Stand zu Beginn der laufenden Runde. gut und aus: Abschnitte,
+# die zuletzt bestanden oder nicht bestanden haben; was nicht bestand und sich nicht ändern ließ, läuft nicht noch einmal. fehlerZeit: je
+# Abschnitt der letzte Fehler.
+function Get-Endstand($lauf) {
+    if ($null -eq $lauf.endstand) { $lauf.endstand = @{ runde = 1; sekunden = 0.0; seit = 0.0; rundeAb = 0.0; fehler = 0; fehlerZeit = @{}; gut = @(); aus = @(); ohne = @(); leerAbstuerze = 0 } }
+    return $lauf.endstand
+}
+
+function Add-Endzeit([double]$sekunden, [bool]$ok) {
+    if ($Cpu.intel) { return }
+    $st = Get-Endstand $Script:Lauf
+    $st.sekunden = [double]$st.sekunden + $sekunden
+    if ($ok) { $st.seit = [double]$st.seit + $sekunden; return }
+    $st.seit = 0.0
+    $st.fehler = [int]$st.fehler + 1
+    if ($null -eq $st.fehlerZeit) { $st.fehlerZeit = @{} }
+    $st.fehlerZeit[(Get-Abschnittsart ([string]$Script:Lauf.phase))] = Get-Zeitstempel
+}
+
+function Set-Abschnittstand([string]$name, [bool]$bestanden, [bool]$entfallen = $false) {
+    if ($Cpu.intel) { return }
+    $st = Get-Endstand $Script:Lauf
+    $gut = @(@($st.gut) | Where-Object { $_ -and [string]$_ -ne $name })
+    $aus = @(@($st.aus) | Where-Object { $_ -and [string]$_ -ne $name })
+    if ($bestanden) { $gut += $name } else { $aus += $name }
+    $st.gut = $gut
+    $st.aus = $aus
+    # Entfallen heißt: Das Prüfprogramm fehlt oder startet nicht. Über die Werte sagt das nichts.
+    $ohne = @(@($st.ohne) | Where-Object { $_ -and [string]$_ -ne $name })
+    if ($entfallen) { $ohne += $name }
+    $st.ohne = $ohne
+}
+
+function Test-Nacht($lauf) {
+    if ($Cpu.intel -or $null -eq $lauf.einstellungen.endpruefung) { return $false }
+    return ([string]$lauf.einstellungen.endpruefung.dauer -eq 'nacht')
+}
+
+# Rest der Nacht in Sekunden. In der ersten Runde ohne Grenze, denn eine ganze Runde läuft immer.
+function Get-Endrest($lauf) {
+    if (-not (Test-Nacht $lauf)) { return [double]1000000000 }
+    $st = Get-Endstand $lauf
+    if ([int]$st.runde -le 1) { return [double]1000000000 }
+    return [Math]::Max(0.0, 3600.0 * [int]$lauf.einstellungen.endpruefung.stunden - [double]$st.sekunden)
+}
+
+function Test-LeerlaufVorgesehen($lauf) {
+    if ($Cpu.intel -or $null -eq $lauf.einstellungen.endpruefung) { return $false }
+    return ([int]$lauf.einstellungen.endpruefung.leerlaufMinuten -gt 0)
+}
+
+# Kommt der Abschnitt jetzt an die Reihe? Unter 5 Minuten Rest lohnt keiner mehr.
+function Test-AbschnittDran($lauf, [string]$name) {
+    if ($name -eq 'volllast') { if (-not (Test-VolllastVorgesehen $lauf)) { return $false } }
+    elseif (-not (Test-LeerlaufVorgesehen $lauf)) { return $false }
+    if ($Cpu.intel) { return $true }
+    $st = Get-Endstand $lauf
+    if (@($st.aus) -contains $name) { return $false }
+    return ((Get-Endrest $lauf) -ge 300)
+}
+
+function Test-WeitereRunde($lauf) {
+    if (-not (Test-Nacht $lauf)) { return $false }
+    $st = Get-Endstand $lauf
+    # Eine Runde ohne geprüfte Zeit brächte auch beim nächsten Mal nichts.
+    if ([double]$st.sekunden -le [double]$st.rundeAb) { return $false }
+    return ((3600.0 * [int]$lauf.einstellungen.endpruefung.stunden - [double]$st.sekunden) -ge 300)
+}
+
+# Was nach den Einzeltests kommt, in einem Satz für das Protokoll; leer, wenn nichts mehr kommt.
+function Get-Endplan($lauf) {
+    if ($Cpu.intel) { return '' }
+    $teile = @()
+    if (Test-VolllastVorgesehen $lauf) { $teile += ((Get-VolllastUmfang $lauf.einstellungen) + ' Volllast mit allen Kernen') }
+    if (Test-LeerlaufVorgesehen $lauf) { $teile += ([string][int]$lauf.einstellungen.endpruefung.leerlaufMinuten + ' min Leerlauf') }
+    $nacht = (Test-Nacht $lauf)
+    if ([string]$lauf.modus -eq 'pruefen' -and [int]$lauf.einstellungen.pruefen.zyklen -le 0 -and -not $nacht) {
+        if ($teile.Count -eq 0) { return '' }
+        return 'Die Einzeltests laufen ohne Ende, Volllast und Leerlauf kommen deshalb nicht an die Reihe.'
+    }
+    $text = ''
+    if ($teile.Count -gt 0) { $text = 'Nach den Einzeltests folgen ' + ($teile -join ' und ') + '.' }
+    if ($nacht) {
+        if ($text) { $text += ' ' }
+        $text += ('Über Nacht wiederholt sich die Endprüfung, bis ' + [int]$lauf.einstellungen.endpruefung.stunden + ' Stunden geprüft sind.')
+    }
+    return $text
+}
+
+# Beim Absichern gibt es keine Suche: Als Ergebnis gilt der Wert, mit dem ein Kern zuletzt bestanden hat.
+function Copy-Absichernwerte {
+    $lauf = $Script:Lauf
+    if ([string]$lauf.modus -ne 'absichern') { return }
+    foreach ($kd in @($lauf.kerne)) { if ($kd.aktiv) { $kd.ergebnis = [int]$kd.wert } }
+}
+
+# Ein Abschnitt ist zu Ende: Auf die Volllast folgt der Leerlauf, über Nacht danach die nächste Runde.
+function Complete-Endabschnitt {
+    $lauf = $Script:Lauf
+    if ([string]$lauf.phase -ne 'leerlauf' -and (Test-AbschnittDran $lauf 'leerlauf')) { Enter-Leerlauf; return }
+    if (Test-WeitereRunde $lauf) { Start-Endrunde; return }
+    Complete-Lauf
+}
+
+function Start-Endrunde {
+    $lauf = $Script:Lauf
+    $st = Get-Endstand $lauf
+    $st.runde = [int]$st.runde + 1
+    $st.rundeAb = [double]$st.sekunden
+    $lauf.pos = 0
+    $lauf.zyklus = 1
+    $lauf.zyklusFehler = $false
+    $lauf.fehlerfreieZyklen = 0
+    $lauf.wiederholenKern = $null
+    $lauf.aktuell = $null
+    $lauf.phase = [string]@{ ausloten = 'validierung'; absichern = 'absichern'; pruefen = 'pruefen' }[[string]$lauf.modus]
+    Write-Ereignis 'info' ('Runde ' + $st.runde + ' der Endprüfung beginnt, noch ' + (Format-Dauer (Get-Endrest $lauf)) + '.')
+    Save-Lauf
+    if ([string]$lauf.modus -eq 'ausloten' -and [int]$lauf.einstellungen.automatik.validierungsZyklen -le 0) { Complete-Block }
+}
+
+# Was die Endprüfung wert ist: bestandene Abschnitte, geprüfte Zeit und wie viel davon nach dem letzten Fehler lag.
+function Write-Endfazit {
+    $lauf = $Script:Lauf
+    if ($Cpu.intel) { return }
+    $st = Get-Endstand $lauf
+    if ([double]$st.sekunden -lt 60) { return }
+    $gut = @()
+    $schlecht = @()
+    # Einzeln: Beim Prüfen bleibt ein Fehler stehen, sonst läuft der Abschnitt, bis alle bestehen. Dann zählen nur Kerne ohne stabilen Wert.
+    if ([string]$lauf.modus -ne 'ausloten' -or [int]$lauf.einstellungen.automatik.validierungsZyklen -gt 0) {
+        $offen = @(@($lauf.kerne) | Where-Object { $_.instabil -or @(@($_.verlauf) | Where-Object { $null -ne $_ -and [string]$_.phase -eq 'pruefen' -and -not $_.ok }).Count -gt 0 })
+        if ($offen.Count -eq 0) { $gut += 'einzeln' } else { $schlecht += 'einzeln' }
+    }
+    $ohne = @()
+    foreach ($x in @(@('volllast', 'unter Volllast', 'Volllastprüfung'), @('leerlauf', 'im Leerlauf', 'Leerlaufprüfung'))) {
+        if (@($st.ohne) -contains $x[0]) { $ohne += $x[2] } elseif (@($st.gut) -contains $x[0]) { $gut += $x[1] } elseif (@($st.aus) -contains $x[0]) { $schlecht += $x[1] }
+    }
+    $art = 'ok'
+    if ($schlecht.Count + $ohne.Count -gt 0) { $art = 'warnung' }
+    $text = 'Endprüfung: ' + (Format-Dauer ([double]$st.sekunden)) + ' geprüft'
+    if ([int]$st.runde -gt 1) { $text += (' in ' + $st.runde + ' Runden') }
+    if ($gut.Count -gt 0) { $text += (', bestanden ' + (Format-Namen $gut)) }
+    if ($schlecht.Count -gt 0) { $text += (', nicht bestanden ' + (Format-Namen $schlecht)) }
+    if ($ohne.Count -gt 0) { $text += (', ohne ' + (Format-Namen $ohne)) }
+    $text += '.'
+    if ([int]$st.fehler -gt 0 -and [double]$st.seit -ge 60) { $text += (' Seit dem letzten Fehler liefen ' + (Format-Dauer ([double]$st.seit)) + ' ohne Fehler.') }
+    Write-Ereignis $art $text
+    if ([string]$lauf.modus -ne 'pruefen' -and (Test-Nacht $lauf) -and [double]$st.seit -lt 3600) {
+        Write-Ereignis 'warnung' 'Der letzte Fehler liegt erst kurz zurück, die letzten Werte sind deshalb kaum geprüft. Am besten noch eine Nacht „Absichern“.'
+    }
+}
+
+# ---------------------------------------------------------------- Abschnitt Leerlauf
+# ZenStep-Leerlauf-Test.exe lässt alle Kerne schlafen und weckt sie für kurze Aufgaben, jedes Ergebnis ist geprüft. Meist endet ein
+# zu tiefer Wert hier mit einem Absturz und nicht mit einem Rechenfehler. Welcher Kern es war, weiß dann nur Windows (WHEA 18).
+
+function Reset-Leerlauf($ll) { if ($null -ne $ll) { $ll.neu = $true } }
+
+# Fehlt der Leerlauf-Test oder startet er nicht, geht der Lauf ohne ihn weiter: Über die Werte sagt das nichts, und eine Nacht wäre sonst verloren.
+function Skip-Leerlauf([string]$grund) {
+    Write-Ereignis 'warnung' ('Die Leerlaufprüfung entfällt: ' + $grund)
+    $Script:Lauf.aktuell = $null
+    Set-Abschnittstand 'leerlauf' $false $true
+    Complete-Endabschnitt
+}
+
+function Enter-Leerlauf {
+    $lauf = $Script:Lauf
+    $lauf.phase = 'leerlauf'
+    $lauf.aktuell = $null
+    $lauf.wiederholenKern = $null
+    $lauf.weiterEinheit = $null
+    Update-Voraussetzungen -Erzwingen
+    if (-not $Script:Vor.leerlauftest) {
+        Skip-Leerlauf 'ZenStep-Leerlauf-Test.exe fehlt im Ordner „werkzeuge“.'
+        return
+    }
+    $minuten = [int][Math]::Min([double]$lauf.einstellungen.endpruefung.leerlaufMinuten, [Math]::Floor((Get-Endrest $lauf) / 60))
+    $lauf.leerlauf = @{ durchgang = 0; minuten = $minuten; ende = $false; bestanden = $false; neu = $true }
+    Copy-Absichernwerte
+    $mit = 'mit ihren Ergebniswerten'
+    if ([string]$lauf.modus -eq 'pruefen') { $mit = 'mit ihren aktuellen Werten' }
+    Write-Ereignis 'info' ('Jetzt die Leerlaufprüfung: Alle ' + (Get-KernZahl) + ' Kerne ruhen ' + $mit + ' und werden ' + $minuten + ' min lang immer wieder kurz geweckt. Das findet Werte, die unter Last halten, im Leerlauf aber abstürzen.')
+    Save-Lauf
+}
+
+function Start-Leerlauf {
+    $lauf = $Script:Lauf
+    $ll = $lauf.leerlauf
+    if ($ll.neu) { $ll.neu = $false; $ll.durchgang = [int]$ll.durchgang + 1 }
+    # Vor dem Setzen merken, was läuft: Ein Absturz zählt dann für die Leerlaufprüfung.
+    $lauf.aktuell = @{ kern = $null; alle = $true; wert = $null; phase = 'co'; zeit = Get-Zeitstempel; start = $null; ende = $null; teil = 0; lps = @() }
+    Save-Lauf
+    $vektor = Get-CoVektor -1
+    # Beim Prüfen gilt, was im BIOS steht: Hier wird nichts gesetzt.
+    if ([string]$lauf.modus -ne 'pruefen' -and -not (Test-CoGleich $Script:CoAngewandt $vektor)) {
+        Set-Notfall
+        Set-Werte $vektor
+        if (Test-CoGleich $vektor $lauf.originalwerte) { Clear-Notfall }
+    }
+    $alle = Get-AlleKerne
+    $lps = @(foreach ($k in @($alle)) { [int]@($k.lps)[0] })
+    $sekunden = [int]$ll.minuten * 60
+    $log = Join-Path $Pfade.Arbeit 'leerlauf.log'
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $jetzt = [DateTime]::Now
+    $prozess = $null
+    $grund = ''
+    try { $prozess = Start-Konsolenprogramm $Pfade.LeerlaufTest ('--log "' + $log + '" --dauer ' + $sekunden + ' --lps ' + ($lps -join ',')) $Pfade.Arbeit } catch { $grund = ' (' + $_.Exception.Message + ')' }
+    if ($null -eq $prozess) {
+        $ll.entfaellt = 'ZenStep-Leerlauf-Test.exe ließ sich nicht starten' + $grund + '.'
+        $lauf.aktuell = $null
+        return
+    }
+    if ($Script:NativeOk) { [void][ZenStepNative]::Zuweisen($prozess) }
+    $Script:Job = @{
+        art = 'leerlauf'; kern = $null; lps = $lps; programm = 'leerlauftest'; prozess = $prozess; stufe = 'leerlauf'
+        start = $jetzt; dauer = $sekunden; ende = $jetzt.AddSeconds($sekunden); naechsterLog = $jetzt; naechsteWhea = $jetzt.AddSeconds(5)
+        logPfad = $log; logPos = [long]0; logRest = ''; test = ''; bestanden = 0; zeilen = 0; letzteZeilen = (New-Object System.Collections.ArrayList); letzteZeile = $jetzt
+        taktSumme = 0.0; taktAnzahl = 0; tempMax = 0.0; pptMax = 0.0; runden = [long]0; kompilate = 0
+        aufwachen = [long]0; aufgaben = [long]0; last = 0; taktTief = 0; taktHoch = 0; jeLp = @{}; fertig = $false
+    }
+    $lauf.aktuell.phase = 'test'
+    $lauf.aktuell.lps = $lps
+    $lauf.aktuell.start = Format-Zeit $jetzt
+    $lauf.aktuell.ende = Format-Zeit $Script:Job.ende
+    $text = 'Leerlaufprüfung'
+    if ([int]$ll.durchgang -gt 1) { $text += (', Durchgang ' + $ll.durchgang) }
+    $werte = ''
+    if ([string]$lauf.modus -ne 'pruefen' -or $null -ne $lauf.originalwerte) { $werte = ' mit ' + (Format-WertListe $vektor) }
+    Write-Ereignis 'info' ($text + ': ' + $lps.Count + ' Kerne' + $werte + '.')
+    Save-Lauf
+}
+
+# Rückgabe wie bei der Volllast: $null (läuft noch), ok $true, ok $false mit der Liste der Fehler, ok $null bei einem Startfehler.
+# Ein Fehler ohne Kern hat kern = -1.
+function Test-Leerlaufzustand {
+    $job = $Script:Job
+    $jetzt = [DateTime]::Now
+    $beendet = $job.prozess.HasExited
+    if ($beendet -or $jetzt -ge $job.naechsterLog) {
+        $job.naechsterLog = $jetzt.AddMilliseconds(900)
+        if ($beendet) { Start-Sleep -Milliseconds 300 }
+        $zeile = Read-JobZeilen $job
+        if (-not $zeile -and $beendet -and $job.logRest -and (Test-Fehlerzeile 'leerlauftest' ([string]$job.logRest).Trim())) { $zeile = ([string]$job.logRest).Trim() }
+        if ($zeile) {
+            $f = @{ kern = -1; lp = $null; typ = 'RECHENFEHLER'; grund = [string]$zeile }
+            if ($zeile -match '^FEHLER LP (\d+) (.+)$') {
+                $f.lp = [int]$Matches[1]
+                $f.grund = [string]$Matches[2]
+                $einheit = Get-EinheitZuLp $f.lp
+                if ($null -ne $einheit) { $f.kern = [int]$einheit }
+            }
+            if ($f.grund -match '^Ausnahme') { $f.typ = 'PROZESS' } elseif ($f.grund -match 'meldet sich seit') { $f.typ = 'LAST' }
+            return @{ ok = $false; fehler = @(, $f) }
+        }
+        if ($beendet -and -not $job.fertig) {
+            $code = $null
+            try { $code = $job.prozess.ExitCode } catch { }
+            if (($jetzt - $job.start).TotalSeconds -lt 20 -and (Get-AbsturzName $code) -eq '') {
+                $hinweis = ''
+                foreach ($z in @($job.letzteZeilen.ToArray())) { if ([string]$z -match '^HINWEIS\s+(.+)$') { $hinweis = ' ' + $Matches[1] } }
+                return @{ ok = $null; typ = 'STARTFEHLER'; grund = ('Der Leerlauf-Test hat sich sofort beendet (Exitcode ' + $code + ').' + $hinweis) }
+            }
+            return @{ ok = $false; fehler = @(, @{ kern = -1; lp = $null; typ = 'PROZESS'; grund = (Get-EndeText 'leerlauftest' $code) }) }
+        }
+    }
+    # Auch zum Ende noch einmal prüfen, sonst gehen Meldungen der letzten Sekunden verloren.
+    $einst = $Script:Lauf.einstellungen
+    if ($einst.whea.aktiv -and ($jetzt -ge $job.naechsteWhea -or $job.fertig)) {
+        $job.naechsteWhea = $jetzt.AddSeconds(5)
+        $fehler = Get-AbschnittWhea $job 'im Leerlauf'
+        if (@($fehler).Count -gt 0) { return @{ ok = $false; fehler = @($fehler) } }
+    }
+    if ($job.fertig) { return @{ ok = $true; fehler = @() } }
+    $still = ($jetzt - $job.letzteZeile).TotalSeconds
+    if ($still -ge 45) { return @{ ok = $false; fehler = @(, @{ kern = -1; lp = $null; typ = 'LAST'; grund = ('Der Leerlauf-Test meldet sich seit ' + [int]$still + ' s nicht mehr.') }) } }
+    return $null
+}
+
+function Step-Leerlauf {
+    $lauf = $Script:Lauf
+    $ll = $lauf.leerlauf
+    if ($null -eq $ll) { Enter-Leerlauf; return }
+    if ($ll.entfaellt) { Skip-Leerlauf ([string]$ll.entfaellt); return }
+    if ($ll.ende) { Set-Abschnittstand 'leerlauf' ([bool]$ll.bestanden); Complete-Endabschnitt; return }
+    $job = $Script:Job
+    if ($null -eq $job) {
+        try {
+            Start-Leerlauf
+        } catch {
+            $meldung = $_.Exception.Message
+            if ($Script:Job) { Stop-JobProzess $Script:Job; $Script:Job = $null }
+            $lauf.aktuell = $null
+            Suspend-Lauf ('Leerlaufprüfung konnte nicht gestartet werden: ' + $meldung) 'fehler'
+        }
+        return
+    }
+    if ($job.tempUeber) {
+        $temperatur = [int][Math]::Round([double]$job.tempUeber)
+        Add-WaermeFehlschlag $job $null
+        Suspend-Lauf ('Temperaturgrenze erreicht: ' + $temperatur + ' °C bei der Leerlaufprüfung. Nach dem Fortsetzen beginnt sie von vorn.') 'warnung'
+        return
+    }
+    $ergebnis = $null
+    try { $ergebnis = Test-Leerlaufzustand } catch { $ergebnis = @{ ok = $null; typ = 'INTERN'; grund = ('Interner Fehler: ' + $_.Exception.Message) } }
+    if ($null -eq $ergebnis) { return }
+    $dauer = [int]([DateTime]::Now - $job.start).TotalSeconds
+    Stop-JobProzess $job
+    $Script:Job = $null
+    $lauf.aktuell = $null
+    if ([string]$ergebnis.typ -eq 'STARTFEHLER') { $ll.entfaellt = [string]$ergebnis.grund; Save-Lauf; return }
+    if ($null -eq $ergebnis.ok) { Suspend-Lauf $ergebnis.grund 'fehler'; return }
+    Add-Endzeit $dauer ([bool]$ergebnis.ok)
+    $Script:FehlerZusatz = @{ job = $job; ort = ''; teil = ''; bericht = $null }
+    Complete-Leerlauftest $ergebnis $job $dauer
+    $Script:FehlerZusatz = $null
+    Save-Lauf
+}
+
+# Auswertung eines Durchgangs: bestanden, oder die betroffenen Kerne einen feinen Schritt anheben und von vorn.
+function Complete-Leerlauftest($ergebnis, $job, [int]$dauer) {
+    $lauf = $Script:Lauf
+    $ll = $lauf.leerlauf
+    $werte = Get-CoVektor -1
+    $pruefen = ([string]$lauf.modus -eq 'pruefen')
+    $wertBekannt = (-not $pruefen -or $null -ne $lauf.originalwerte)
+    $zeit = Get-Zeitstempel
+    $tmax = 0.0
+    $pmax = 0.0
+    if ($job) { $tmax = [double]$job.tempMax; $pmax = [double]$job.pptMax }
+    if ($ergebnis.ok) {
+        for ($i = 0; $i -lt [int]$Cpu.einheitenAnzahl; $i++) {
+            $kd = $lauf.kerne[$i]
+            if (-not $kd.aktiv) { continue }
+            $kd.tests = [int]$kd.tests + 1
+            $kd.bestanden = [int]$kd.bestanden + 1
+            Add-LaufErfolg $i ([int]$werte[$i]) $false 'leerlauf'
+            Add-Verlauf $kd @{ zeit = $zeit; wert = [int]$werte[$i]; ok = $true; typ = 'OK'; grund = ''; takt = 0; dauer = $dauer; phase = 'leerlauf'; tmax = [Math]::Round($tmax, 1); pmax = [Math]::Round($pmax, 1); lp = $null }
+        }
+        $teile = @()
+        $zahl = Get-KernZahl
+        if ($job -and [long]$job.aufwachen -gt 0) { $teile += ('jeder Kern rund ' + ([long][Math]::Round([double]$job.aufwachen / $zahl)).ToString('N0', $Script:Deutsch) + '-mal geweckt') }
+        if ($job -and [int]$job.taktHoch -gt 0) { $teile += ('Takt dabei ' + ([int]$job.taktTief / 1000.0).ToString('0.0', $Script:Deutsch) + ' bis ' + (Format-Takt ([int]$job.taktHoch))) }
+        $schlaf = Get-SchlafAnteil $job
+        if ($null -ne $schlaf) { $teile += ('im Mittel ' + $schlaf + ' % der Zeit im Tiefschlaf') }
+        if ($tmax -gt 0) { $teile += ('max ' + [int][Math]::Round($tmax) + ' °C') }
+        $text = 'Leerlaufprüfung bestanden: ' + (Format-Dauer $dauer) + ' ohne Fehler'
+        if ($teile.Count -gt 0) { $text += (', ' + ($teile -join ', ')) }
+        Write-Ereignis 'ok' ($text + '.')
+        $ll.bestanden = $true
+        $ll.ende = $true
+        return
+    }
+
+    $betroffen = New-Object System.Collections.ArrayList
+    $nach = ''
+    if ($dauer -gt 0) { $nach = ' nach ' + (Format-Ms $dauer) + $(if ($dauer -ge 3600) { ' h' } else { ' min' }) }
+    foreach ($f in @($ergebnis.fehler)) {
+        $i = [int]$f.kern
+        if ($i -lt 0 -or $i -ge [int]$Cpu.einheitenAnzahl) {
+            Write-Ereignis 'warnung' ('Leerlaufprüfung: ' + [string]$f.grund)
+            Add-LaufFehlschlag $null $null ([string]$f.typ) ([string]$f.grund) $null 0 $dauer $tmax $pmax
+            continue
+        }
+        if (-not $betroffen.Contains($i)) { [void]$betroffen.Add($i) }
+        $kd = $lauf.kerne[$i]
+        $kd.tests = [int]$kd.tests + 1
+        $kd.fehler = [int]$kd.fehler + 1
+        Add-Verlauf $kd @{ zeit = $zeit; wert = [int]$werte[$i]; ok = $false; typ = [string]$f.typ; grund = [string]$f.grund; takt = 0; dauer = $dauer; phase = 'leerlauf'; tmax = [Math]::Round($tmax, 1); pmax = [Math]::Round($pmax, 1); lp = $f.lp }
+        $bei = ''
+        if ($wertBekannt) { $bei = ' bei ' + (Format-Wert $werte[$i] $i) }
+        Write-Ereignis 'fehler' ((Get-EinheitName $i) + ' fehlgeschlagen im Leerlauf' + $bei + $nach + ': ' + [string]$f.grund) $i
+        if ($Script:FehlerZusatz) { $Script:FehlerZusatz.ort = [string]$f.ort; $Script:FehlerZusatz.teil = [string]$f.teil }
+        Add-LaufFehlschlag $i $f.lp ([string]$f.typ) ([string]$f.grund) ([int]$werte[$i]) 0 $dauer $tmax $pmax
+    }
+    if ($betroffen.Count -eq 0) {
+        Write-Ereignis 'warnung' 'Leerlaufprüfung nicht bestanden: Der Fehler gehört zu keinem Kern. Sie endet ohne Änderung.'
+        $ll.ende = $true
+        return
+    }
+    if ($pruefen) {
+        Write-Ereignis 'warnung' ('Leerlaufprüfung nicht bestanden: ' + ((@($betroffen) | ForEach-Object { Get-EinheitKurz $_ }) -join ', ') + '. Beim Prüfen ändert ZenStep keine Werte.')
+        $ll.ende = $true
+        return
+    }
+    Step-Leerlaufwerte @($betroffen.ToArray()) $werte
+}
+
+# Hebt die genannten Kerne um einen feinen Schritt an und beginnt die Leerlaufprüfung von vorn. Geht das bei keinem, endet sie.
+function Step-Leerlaufwerte($kerne, $werte) {
+    $lauf = $Script:Lauf
+    $ll = $lauf.leerlauf
+    $auto = $lauf.einstellungen.automatik
+    $gruende = @()
+    $gehoben = @()
+    foreach ($i in @($kerne)) {
+        $i = [int]$i
+        $kd = $lauf.kerne[$i]
+        if (-not $kd.aktiv) { $gruende += ((Get-EinheitKurz $i) + ' gehört nicht zum Lauf'); continue }
+        if ([int]$werte[$i] -ge [int]$auto.obereGrenze) { $kd.instabil = $true; $gruende += ((Get-EinheitKurz $i) + ' steht schon an der Grenze ' + (Format-Wert $werte[$i] $i)); continue }
+        $neu = [Math]::Min([int]$auto.obereGrenze, [int]$werte[$i] + [int]$auto.feinSchritt)
+        $kd.ergebnis = $neu
+        $kd.wert = $neu
+        $gehoben += $i
+        Write-Ereignis 'schritt' ((Get-EinheitName $i) + ': Wert ' + (Format-Richtung) + ' auf ' + (Format-Wert $neu $i) + ' (Leerlauf).') $i
+    }
+    if ($gehoben.Count -eq 0) {
+        Write-Ereignis 'warnung' ('Leerlaufprüfung beendet ohne Änderung: ' + ($gruende -join '; ') + '.')
+        $ll.ende = $true
+        return
+    }
+    if ([int]$ll.durchgang -ge 25) {
+        Write-Ereignis 'warnung' 'Höchstzahl von 25 Durchgängen erreicht, die Leerlaufprüfung endet. Die zuletzt angehobenen Werte sind im Leerlauf nicht mehr geprüft.'
+        $ll.ende = $true
+        return
+    }
+    $ll.neu = $true
+    Write-Ereignis 'info' 'Die Leerlaufprüfung beginnt von vorn.'
+}
+
+# Absturz während der Leerlaufprüfung. Nennt Windows keinen Kern, war es am ehesten trotzdem ein zu tiefer Wert: Dann gehen alle
+# geprüften Kerne einen Schritt hoch. Hilft das dreimal nicht, liegt es an etwas anderem.
+function Register-LeerlaufAbsturz($info) {
+    $lauf = $Script:Lauf
+    $ll = $lauf.leerlauf
+    if ($null -eq $ll) { return }
+    $grund = 'Systemabsturz im Leerlauf'
+    if ($info.text) { $grund += (' (' + $info.text + ')') }
+    Add-Endzeit 0 $false
+    $kerne = @(@($info.kerne) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
+    if ($kerne.Count -gt 0) {
+        $fehler = @($kerne | ForEach-Object { @{ kern = $_; lp = $null; typ = 'ABSTURZ'; grund = $grund } })
+        Complete-Leerlauftest @{ ok = $false; fehler = $fehler } $null 0
+        return
+    }
+    Add-LaufFehlschlag $null $null 'ABSTURZ' $grund $null 0 0 0 0
+    $unklar = $grund + '. Welcher Kern ihn ausgelöst hat, ist nicht zu erkennen.'
+    if ([string]$lauf.modus -eq 'pruefen') {
+        Write-Ereignis 'fehler' ($unklar + ' Die Leerlaufprüfung ist nicht bestanden.')
+        $ll.ende = $true
+        return
+    }
+    $st = Get-Endstand $lauf
+    $st.leerAbstuerze = [int]$st.leerAbstuerze + 1
+    if ([int]$st.leerAbstuerze -gt 3) {
+        Write-Ereignis 'warnung' ($unklar + ' Alle Kerne sind deshalb schon dreimal angehoben worden, ohne dass es half. Es liegt also eher an RAM, Treibern oder Netzteil. Die Leerlaufprüfung endet ohne weitere Änderung.')
+        $ll.ende = $true
+        return
+    }
+    Write-Ereignis 'warnung' ($unklar + ' Deshalb gehen alle geprüften Kerne einen Schritt hoch.')
+    $werte = Get-CoVektor -1
+    Step-Leerlaufwerte @(@($lauf.kerne) | Where-Object { $_.aktiv -and [int]$werte[[int]$_.index] -lt [int]$lauf.einstellungen.automatik.obereGrenze } | ForEach-Object { [int]$_.index }) $werte
+}
+
+# ============================================================== Volllastprüfung
 # Suche und Endprüfung belasten immer nur einen Kern. Unter Volllast fällt die Spannung stärker ab und die CPU wird heißer,
 # deshalb rechnen nach dem Ausloten alle Kerne gleichzeitig mit ihren Ergebniswerten: je Kern ein eigener y-cruncher, damit
-# sich ein Fehler dem Kern zuordnen lässt. Die betroffene Einheit wird eine Stufe gesenkt, dann beginnt die Prüfung von vorn.
-# Am Ende von Prüfen rechnen alle Kerne mit ihrem aktuellen Takt; ein Fehler wird gemeldet, gesetzt wird nichts.
+# sich ein Fehler dem Kern zuordnen lässt. Die betroffene Einheit wird eine Stufe gesenkt, bei AMD ihr Curve-Optimizer-Wert
+# angehoben, dann beginnt die Prüfung von vorn. Am Ende von Prüfen rechnen alle Kerne mit dem, was im BIOS steht; ein Fehler wird
+# gemeldet, gesetzt wird nichts.
 #
 # Zuerst rechnet y-cruncher VT3 mit großem Speicher: Er fordert Kerne und RAM zugleich und findet Fehler, die mit 13 MB je
 # Kern verborgen bleiben. Er läuft in Blöcken zu 5 Minuten, weil seine Last mit jedem Start anders ausfallen kann. Blöcke mit
@@ -7619,7 +8377,9 @@ $Script:Vt3Schwelle = 0.92
 $Script:Vt3Nachholen = 3
 
 function Test-VolllastVorgesehen($lauf) {
-    return ($Cpu.intel -and @('ausloten', 'pruefen') -contains [string]$lauf.modus -and (Get-VolllastGesamt $lauf.einstellungen) -gt 0)
+    $modi = @('ausloten', 'pruefen')
+    if (-not $Cpu.intel) { $modi += 'absichern' }
+    return ($modi -contains [string]$lauf.modus -and (Get-VolllastGesamt $lauf.einstellungen) -gt 0)
 }
 
 # Stand der Volllastprüfung. neu: Der nächste Schritt beginnt einen Durchgang von vorn. teile: fehlerfreie Abschnitte des
@@ -7673,8 +8433,7 @@ function Get-VolllastAnteil($vv) {
 # Speicher je y-cruncher für VT3 in Byte: insgesamt so viel wie auf der Seite „NGU und D2D“, verteilt auf die Prozesse. Er
 # bleibt für alle Blöcke eines Durchgangs gleich, damit sie vergleichbar sind; weniger wird es nur, wenn der RAM knapp wird.
 function Get-Vt3Speicher($vv) {
-    $prozesse = 0
-    foreach ($e in @($Cpu.einheiten)) { $prozesse += @($e.kerne).Count }
+    $prozesse = Get-KernZahl
     if ($prozesse -lt 1) { $prozesse = 1 }
     if ([long]$vv.speicher -gt 0 -and ((Get-FreierSpeicher) - 1GB) -ge ([double]$vv.speicher * $prozesse)) { return [long]$vv.speicher }
     $mb = [int][Math]::Floor([double](Get-FabricYcSpeicher) / $prozesse / 1MB)
@@ -7713,9 +8472,21 @@ function Get-VolllastSumme($vv) {
     return $summe
 }
 
-# Mittlerer Takt der P- und der E-Kerne für die Meldungen, etwa „P-Kerne Ø 5,49 GHz“.
+# Mittlerer Takt der P- und der E-Kerne für die Meldungen, etwa „P-Kerne Ø 5,49 GHz“, bei AMD je CCD.
 function Get-TaktTexte($takte) {
     $texte = @()
+    if (-not $Cpu.intel) {
+        # AMD: je CCD, denn der mit 3D V-Cache taktet niedriger.
+        $je = [Math]::Max(1, [int]$Cpu.kerneProCcd)
+        for ($c = 0; $c -lt [int]$Cpu.ccds; $c++) {
+            $liste = @(for ($i = $c * $je; $i -lt [Math]::Min([int]$Cpu.kerne, ($c + 1) * $je); $i++) { if ([int]$takte[$i] -gt 0) { [int]$takte[$i] } })
+            if ($liste.Count -eq 0) { continue }
+            $vorn = ''
+            if ([int]$Cpu.ccds -gt 1) { $vorn = 'CCD ' + $c + ' ' }
+            $texte += ($vorn + 'Ø ' + (Format-Takt ([int][Math]::Round(($liste | Measure-Object -Average).Average))))
+        }
+        return $texte
+    }
     foreach ($art in @('P', 'E')) {
         $liste = @(for ($i = 0; $i -lt [int]$Cpu.einheitenAnzahl; $i++) { if ([string]$Cpu.einheiten[$i].art -eq $art -and [int]$takte[$i] -gt 0) { [int]$takte[$i] } })
         if ($liste.Count -gt 0) { $texte += ($art + '-Kerne Ø ' + (Format-Takt ([int][Math]::Round(($liste | Measure-Object -Average).Average)))) }
@@ -7792,30 +8563,43 @@ function Complete-VolllastTeil($job, $takte) {
 
 function Enter-Volllast {
     $lauf = $Script:Lauf
-    $umfang = Get-VolllastUmfang $lauf.einstellungen
     Update-Voraussetzungen -Erzwingen
     $codetest = ([string]$lauf.einstellungen.programm -eq 'codetest')
     if ($codetest -and -not $Script:Vor.codetest) {
         Write-Ereignis 'warnung' 'Die Volllastprüfung entfällt: ZenStep-Code-Test.exe fehlt im Ordner „werkzeuge“.'
-        Complete-Lauf
+        Set-Abschnittstand 'volllast' $false $true
+        Complete-Endabschnitt
         return
     }
     if (-not $codetest -and -not $Script:Vor.yc) {
         Write-Ereignis 'warnung' 'Die Volllastprüfung entfällt: y-cruncher fehlt. Bitte unter „Einrichtung“ die Komponenten laden.'
-        Complete-Lauf
+        Set-Abschnittstand 'volllast' $false $true
+        Complete-Endabschnitt
         return
     }
     $lauf.phase = 'volllast'
     $lauf.volllast = New-Volllast $lauf.einstellungen
+    # Über Nacht nur so lange, wie die Zeit noch reicht.
+    $rest = [Math]::Floor((Get-Endrest $lauf) / 60)
+    if ($rest -lt [int]$lauf.volllast.vt3Minuten + [int]$lauf.volllast.minuten) {
+        $lauf.volllast.vt3Minuten = [int][Math]::Min([double]$lauf.volllast.vt3Minuten, [Math]::Floor($rest / $Script:Vt3BlockMinuten) * $Script:Vt3BlockMinuten)
+        $lauf.volllast.minuten = [int][Math]::Min([double]$lauf.volllast.minuten, $rest - $lauf.volllast.vt3Minuten)
+    }
+    $umfang = Format-VolllastUmfang ([int]$lauf.volllast.vt3Minuten) ([int]$lauf.volllast.minuten)
+    Copy-Absichernwerte
     $lauf.aktuell = $null
     $lauf.wiederholenKern = $null
     $lauf.weiterEinheit = $null
-    $kerne = 0
-    foreach ($e in @($Cpu.einheiten)) { $kerne += @($e.kerne).Count }
+    $kerne = Get-KernZahl
     $je = ' je Kern ein eigener y-cruncher.'
     if ($codetest) { $je = ' je Kern ein eigener Code-Test.' }
     $text = 'Alle Einheiten fertig. Jetzt die Volllastprüfung: alle ' + $kerne + ' Kerne gleichzeitig mit ihren Ergebniswerten, ' + $umfang + ' ohne Fehler,' + $je
     if ([string]$lauf.modus -eq 'pruefen') { $text = 'Einzeltests fertig. Jetzt die Volllastprüfung: alle ' + $kerne + ' Kerne gleichzeitig mit ihrem aktuellen Takt, ' + $umfang + ',' + $je }
+    if (-not $Cpu.intel) {
+        $mit = 'mit ihren Ergebniswerten, '
+        if ([string]$lauf.modus -eq 'pruefen') { $mit = 'mit ihren aktuellen Werten, ' }
+        $text = 'Einzeltests fertig. Jetzt die Volllastprüfung: alle ' + $kerne + ' Kerne gleichzeitig ' + $mit + $umfang + ' ohne Fehler,' + $je
+    }
     if ([string]$lauf.einstellungen.programm -eq 'prime95') { $text += ' Sie nutzt y-cruncher, weil sich nur so ein Fehler dem Kern zuordnen lässt.' }
     # Ohne Einzeltests steht das schon in der Startmeldung.
     if (-not $lauf.nurVolllast) { Write-Ereignis 'info' $text }
@@ -7870,10 +8654,11 @@ function Start-Volllast {
     $mit = 'mit ' + (Format-WertListe $vektor)
     if ($pruefen) {
         $mit = 'mit ihrem aktuellen Takt'
+        if (-not $Cpu.intel) { $mit = 'mit ihren aktuellen Werten' }
         if ($null -ne $lauf.originalwerte) { $mit += (': ' + (Format-WertListe $vektor)) }
     }
     $zuerst = ''
-    if ([string]$vv.stufe -eq 'vt3') { $zuerst = ' Zuerst VT3 mit höchstens ' + [int]($speicher / 1MB) + ' MB je Kern, ' + $vv.geplant + ' Blöcke zu ' + $Script:Vt3BlockMinuten + ' min.' }
+    if ([string]$vv.stufe -eq 'vt3') { $zuerst = ' Zuerst VT3 mit höchstens ' + [int]($speicher / 1MB) + ' MB je Kern, ' + $vv.geplant + $(if ([int]$vv.geplant -eq 1) { ' Block zu ' } else { ' Blöcke zu ' }) + $Script:Vt3BlockMinuten + ' min.' }
     Write-Ereignis 'info' ($text + ': ' + @($Script:Job.teile).Count + ' Kerne rechnen gleichzeitig ' + $mit + '.' + $zuerst)
     Save-Lauf
 }
@@ -7903,41 +8688,75 @@ function Start-VolllastProzesse([int]$dauer, [long]$speicher = 0) {
         stufe = 'tests'; wattAb = $jetzt.AddSeconds($dauer / 2.0); wattSumme = 0.0; wattAnzahl = 0
     }
     $Script:Job = $job
-    for ($i = 0; $i -lt [int]$Cpu.einheitenAnzahl; $i++) {
-        foreach ($k in @($Cpu.einheiten[$i].kerne)) {
-            $lps = @(@($k.lps) | ForEach-Object { [int]$_ })
-            if ($threads -lt 2 -or $lps.Count -lt 2) { $lps = @($lps[0]) } else { $lps = @($lps[0], $lps[1]) }
-            $name = 'volllast-lp' + $lps[0]
-            $teil = @{
-                art = 'stress'; kern = $i; lps = $lps; programm = $programm; start = $jetzt; prozess = $null
-                logPfad = (Join-Path $Pfade.Arbeit ($name + '.log')); logPos = [long]0; logRest = ''
-                test = ''; bestanden = 0; zeilen = 0; letzteZeilen = (New-Object System.Collections.ArrayList)
-                letzteCpuZeit = 0.0; niedrigeLastSeit = $null; letzteZeile = $jetzt; runden = [long]0; kompilate = 0
-                tempoSumme = 0.0; tempoAnzahl = 0
-            }
-            Remove-Item -LiteralPath $teil.logPfad -Force -ErrorAction SilentlyContinue
-            if ($programm -eq 'codetest') {
-                $prozess = Start-CodeTest $lps ('lp' + $lps[0]) $teil.logPfad $einst
-            } else {
-                $konfig = Join-Path $Pfade.Arbeit ($name + '.cfg')
-                Write-YcKonfig $konfig $lps $ycEinst $speicher
-                $argumente = 'priority:-1 colors:0 pause:-2 skip-warnings logfile:"' + $teil.logPfad + '" config "' + $konfig + '"'
-                $prozess = Start-Konsolenprogramm $exe $argumente $Pfade.Arbeit
-            }
-            if ($null -eq $prozess) { throw ((Get-ProgrammName $programm) + ' konnte nicht gestartet werden.') }
-            $maske = [long]0
-            foreach ($lp in $lps) { $maske = $maske -bor ([long]1 -shl [int]$lp) }
-            Set-Bindung $prozess $maske
-            $teil.prozess = $prozess
-            [void]$teile.Add($teil)
-            foreach ($lp in $lps) { [void]$alle.Add([int]$lp) }
+    $kerne = Get-AlleKerne
+    foreach ($k in @($kerne)) {
+        $i = [int]$k.einheit
+        $lps = @(@($k.lps) | ForEach-Object { [int]$_ })
+        if ($threads -lt 2 -or $lps.Count -lt 2) { $lps = @($lps[0]) } else { $lps = @($lps[0], $lps[1]) }
+        $name = 'volllast-lp' + $lps[0]
+        $teil = @{
+            art = 'stress'; kern = $i; lps = $lps; programm = $programm; start = $jetzt; prozess = $null
+            logPfad = (Join-Path $Pfade.Arbeit ($name + '.log')); logPos = [long]0; logRest = ''
+            test = ''; bestanden = 0; zeilen = 0; letzteZeilen = (New-Object System.Collections.ArrayList)
+            letzteCpuZeit = 0.0; niedrigeLastSeit = $null; letzteZeile = $jetzt; runden = [long]0; kompilate = 0
+            tempoSumme = 0.0; tempoAnzahl = 0
         }
+        Remove-Item -LiteralPath $teil.logPfad -Force -ErrorAction SilentlyContinue
+        if ($programm -eq 'codetest') {
+            $prozess = Start-CodeTest $lps ('lp' + $lps[0]) $teil.logPfad $einst
+        } else {
+            $konfig = Join-Path $Pfade.Arbeit ($name + '.cfg')
+            Write-YcKonfig $konfig $lps $ycEinst $speicher
+            $argumente = 'priority:-1 colors:0 pause:-2 skip-warnings logfile:"' + $teil.logPfad + '" config "' + $konfig + '"'
+            $prozess = Start-Konsolenprogramm $exe $argumente $Pfade.Arbeit
+        }
+        if ($null -eq $prozess) { throw ((Get-ProgrammName $programm) + ' konnte nicht gestartet werden.') }
+        $maske = [long]0
+        foreach ($lp in $lps) { $maske = $maske -bor ([long]1 -shl [int]$lp) }
+        Set-Bindung $prozess $maske
+        $teil.prozess = $prozess
+        [void]$teile.Add($teil)
+        foreach ($lp in $lps) { [void]$alle.Add([int]$lp) }
     }
     $job.lps = @($alle.ToArray())
 }
 
 # Prüft alle Teile: Rechenfehler im Protokoll, Prozessende, WHEA, fehlende Last. Rückgabe $null (läuft noch),
 # ok $true (Zeit um), ok $false mit der Liste der Fehler je Kern, ok $null bei einem Startfehler.
+# Neue WHEA-Meldungen eines Abschnitts mit allen Kernen. Rückgabe: was als Fehler zählt; der Rest steht nur im Protokoll. $wo: „unter Volllast“
+# oder „im Leerlauf“.
+function Get-AbschnittWhea($job, [string]$wo) {
+    $einst = $Script:Lauf.einstellungen
+    $fehler = New-Object System.Collections.ArrayList
+    foreach ($whea in @(Get-NeueWhea $job)) {
+        if (-not $whea.prozessor) {
+            Write-Ereignis 'warnung' ('WHEA-Meldung (kein Prozessorkern): ' + $whea.text)
+            if ([string]$whea.ort -eq 'controller') { Add-WheaFehlschlag $job $null $whea $false }
+            continue
+        }
+        if ($null -eq $whea.kern) {
+            Write-Ereignis 'warnung' ('WHEA-Meldung ' + $wo + ', keinem Kern zuzuordnen: ' + $whea.text)
+            if ($whea.ort -and [string]$whea.ort -ne 'kern') { Add-WheaFehlschlag $job $null $whea $false }
+            continue
+        }
+        if (@('ring', 'fabric', 'controller') -contains [string]$whea.ort) {
+            Write-Ereignis 'warnung' ('WHEA-Meldung ' + $wo + ', Stelle: ' + $whea.teil + ', gemeldet von ' + (Get-EinheitName ([int]$whea.kern)) + ': ' + $whea.text)
+            Add-WheaFehlschlag $job $null $whea $false
+            if ($einst.whea.alsFehler) { [void]$fehler.Add(@{ kern = -1; lp = $null; typ = 'WHEA'; grund = [string]$whea.text }) }
+            continue
+        }
+        if ($einst.whea.alsFehler) {
+            [void]$fehler.Add(@{ kern = [int]$whea.kern; lp = $null; typ = 'WHEA'; grund = [string]$whea.text; ort = $whea.ort; teil = $whea.teil })
+        } else {
+            Write-Ereignis 'warnung' ('WHEA-Meldung an ' + (Get-EinheitName ([int]$whea.kern)) + ' ' + $wo + ': ' + $whea.text) $whea.kern
+            Add-WheaFehlschlag $job ([int]$whea.kern) $whea $false
+            $kd = $Script:Lauf.kerne[[int]$whea.kern]
+            $kd.whea = [int]$kd.whea + 1
+        }
+    }
+    return ,$fehler.ToArray()
+}
+
 function Test-Volllastzustand {
     $job = $Script:Job
     $einst = $Script:Lauf.einstellungen
@@ -7970,32 +8789,8 @@ function Test-Volllastzustand {
     if ($einst.whea.aktiv -and ($jetzt -ge $job.naechsteWhea -or ($jetzt -ge $job.ende -and -not $job.wheaAmEnde))) {
         $job.naechsteWhea = $jetzt.AddSeconds(5)
         if ($jetzt -ge $job.ende) { $job.wheaAmEnde = $true }
-        foreach ($whea in @(Get-NeueWhea $job)) {
-            if (-not $whea.prozessor) {
-                Write-Ereignis 'warnung' ('WHEA-Meldung (kein Prozessorkern): ' + $whea.text)
-                if ([string]$whea.ort -eq 'controller') { Add-WheaFehlschlag $job $null $whea $false }
-                continue
-            }
-            if ($null -eq $whea.kern) {
-                Write-Ereignis 'warnung' ('WHEA-Meldung unter Volllast, keinem Kern zuzuordnen: ' + $whea.text)
-                if ($whea.ort -and [string]$whea.ort -ne 'kern') { Add-WheaFehlschlag $job $null $whea $false }
-                continue
-            }
-            if (@('ring', 'fabric', 'controller') -contains [string]$whea.ort) {
-                Write-Ereignis 'warnung' ('WHEA-Meldung unter Volllast, Stelle: ' + $whea.teil + ', gemeldet von ' + (Get-EinheitName ([int]$whea.kern)) + ': ' + $whea.text)
-                Add-WheaFehlschlag $job $null $whea $false
-                if ($einst.whea.alsFehler) { [void]$fehler.Add(@{ kern = -1; lp = $null; typ = 'WHEA'; grund = [string]$whea.text }) }
-                continue
-            }
-            if ($einst.whea.alsFehler) {
-                [void]$fehler.Add(@{ kern = [int]$whea.kern; lp = $null; typ = 'WHEA'; grund = [string]$whea.text; ort = $whea.ort; teil = $whea.teil })
-            } else {
-                Write-Ereignis 'warnung' ('WHEA-Meldung an ' + (Get-EinheitName ([int]$whea.kern)) + ' unter Volllast: ' + $whea.text) $whea.kern
-                Add-WheaFehlschlag $job ([int]$whea.kern) $whea $false
-                $kd = $Script:Lauf.kerne[[int]$whea.kern]
-                $kd.whea = [int]$kd.whea + 1
-            }
-        }
+        $gemeldet = Get-AbschnittWhea $job 'unter Volllast'
+        foreach ($f in @($gemeldet)) { [void]$fehler.Add($f) }
     }
     if ($fehler.Count -gt 0) { return @{ ok = $false; fehler = $fehler.ToArray() } }
 
@@ -8072,7 +8867,7 @@ function Step-Volllast {
         if ($alt) { $vv.durchgang = [int]$alt.durchgang; $vv.ende = [bool]$alt.ende; $vv.bestanden = [bool]$alt.bestanden; $vv.takte = $alt.takte }
         $lauf.volllast = $vv
     }
-    if ($vv.ende) { Complete-Lauf; return }
+    if ($vv.ende) { Set-Abschnittstand 'volllast' ([bool]$vv.bestanden); Complete-Endabschnitt; return }
     $job = $Script:Job
     if ($null -eq $job) {
         try {
@@ -8111,6 +8906,7 @@ function Step-Volllast {
         Suspend-Lauf $ergebnis.grund 'fehler'
         return
     }
+    Add-Endzeit $abschnittDauer ([bool]$ergebnis.ok)
     $tmax = [double]$job.tempMax
     $pmax = [double]$job.pptMax
     if ($ergebnis.ok) {
@@ -8184,7 +8980,7 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
         if ($teile.Count -gt 0) { $text += (', ' + ($teile -join ', ')) }
         Write-Ereignis 'ok' ($text + '.' + (Get-Aussage $dauer))
         if ($gedeckelt.Count -gt 0) {
-            $liste = @(foreach ($i in @($gedeckelt.Keys | Sort-Object)) { [string]$Cpu.einheiten[$i].kurz + ' ' + (Format-Mult $gedeckelt[$i]) + ' statt ' + (Format-Wert $werte[$i] $i) })
+            $liste = @(foreach ($i in @($gedeckelt.Keys | Sort-Object)) { (Get-EinheitKurz $i) + ' ' + (Format-Mult $gedeckelt[$i]) + ' statt ' + (Format-Wert $werte[$i] $i) })
             Write-Ereignis 'warnung' ('Unter Volllast unter ihrem Wert geblieben: ' + ($liste -join ', ') + '. Mit diesen Werten wurden die Kerne bei Volllast also nicht geprüft (Turbo-Grenze für mehrere aktive Kerne im BIOS, Strom- oder Temperaturgrenze).')
         }
         $vv.bestanden = $true
@@ -8216,9 +9012,9 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
         $kd.tests = [int]$kd.tests + 1
         $kd.fehler = [int]$kd.fehler + 1
         Add-Verlauf $kd @{ zeit = $zeit; wert = [int]$werte[$i]; ok = $false; typ = [string]$f.typ; grund = [string]$f.grund; takt = $takt; dauer = $dauer; phase = 'volllast'; tmax = [Math]::Round($tmax, 1); pmax = [Math]::Round($pmax, 1); lp = $lp }
-        if ($null -ne $lp) { Set-IntelTeilZustand $i $lp $false ([int]$werte[$i]) }
+        if ($Cpu.intel -and $null -ne $lp) { Set-IntelTeilZustand $i $lp $false ([int]$werte[$i]) }
         $name = Get-EinheitName $i
-        if ($null -ne $lp -and [string]$Cpu.einheiten[$i].art -eq 'E') { $name += (', LP ' + $lp) }
+        if ($Cpu.intel -and $null -ne $lp -and [string]$Cpu.einheiten[$i].art -eq 'E') { $name += (', LP ' + $lp) }
         $taktText = ''
         if ($takt -gt 0) { $taktText = ' (unter Volllast Ø ' + (Format-Takt $takt) + ')' }
         $beiText = ''
@@ -8232,11 +9028,13 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
         $vv.ende = $true
         return
     }
+    $ram = 'RAM, NGU oder VccSA'
+    if (-not $Cpu.intel) { $ram = 'RAM, FCLK oder VSOC' }
     if ($pruefen) {
-        $nichts = ' Beim Prüfen ändert CoreStep keine Werte.'
+        $nichts = ' Beim Prüfen ändert ' + $Cpu.marke + ' keine Werte.'
         if ($lauf.nurVolllast) { $nichts = ' CoreStep ändert dabei keine Werte.' }
-        if ($vt3) { $nichts += ' VT3 fordert auch den RAM: Trifft es beim nächsten Mal einen anderen Kern, liegt es eher an RAM, NGU oder VccSA als am Kern.' }
-        Write-Ereignis 'warnung' ('Volllastprüfung nicht bestanden: ' + ((@($betroffen) | ForEach-Object { [string]$Cpu.einheiten[$_].kurz }) -join ', ') + '.' + $nichts)
+        if ($vt3) { $nichts += ' VT3 fordert auch den RAM: Trifft es beim nächsten Mal einen anderen Kern, liegt es eher an ' + $ram + ' als am Kern.' }
+        Write-Ereignis 'warnung' ('Volllastprüfung nicht bestanden: ' + ((@($betroffen) | ForEach-Object { Get-EinheitKurz $_ }) -join ', ') + '.' + $nichts)
         $vv.ende = $true
         return
     }
@@ -8248,8 +9046,8 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
         $alle = @(@($vorher) + @($betroffen.ToArray()) | ForEach-Object { [int]$_ } | Sort-Object -Unique)
         $vv.einheiten = $alle
         if ($alle.Count -ge 3) {
-            $text = 'VT3-Fehler an ' + $alle.Count + ' verschiedenen Einheiten (' + ((@($alle) | ForEach-Object { [string]$Cpu.einheiten[$_].kurz }) -join ', ') + '): Das spricht eher für RAM, NGU oder VccSA als für einzelne Kerne. CoreStep senkt nichts weiter, die Volllastprüfung endet. Prüfe zuerst RAM und NGU („RAM-Test“, „NGU und D2D“) und lote danach neu aus.'
-            if ($vorher.Count -gt 0) { $text += (' Schon gesenkt wurden ' + ((@($vorher) | ForEach-Object { [string]$Cpu.einheiten[$_].kurz }) -join ', ') + ', das war womöglich nicht nötig.') }
+            $text = 'VT3-Fehler an ' + $alle.Count + ' verschiedenen Einheiten (' + ((@($alle) | ForEach-Object { Get-EinheitKurz $_ }) -join ', ') + '): Das spricht eher für ' + $ram + ' als für einzelne Kerne. ' + $(if ($Cpu.intel) { 'CoreStep senkt nichts weiter, die Volllastprüfung endet. Prüfe zuerst RAM und NGU („RAM-Test“, „NGU und D2D“) und lote danach neu aus.' } else { 'ZenStep hebt nichts weiter an, die Volllastprüfung endet. Prüfe zuerst den RAM („RAM-Test“, Diagnose „Weg der Daten“) und danach die Kerne noch einmal.' })
+            if ($vorher.Count -gt 0) { $text += (' Schon ' + (Format-Richtung) + ' wurden ' + ((@($vorher) | ForEach-Object { Get-EinheitKurz $_ }) -join ', ') + ', das war womöglich nicht nötig.') }
             Write-Ereignis 'warnung' $text
             $vv.ende = $true
             return
@@ -8259,7 +9057,7 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
     $gruende = New-Object System.Collections.ArrayList
     foreach ($i in $betroffen) {
         $kd = $lauf.kerne[$i]
-        $kurz = [string]$Cpu.einheiten[$i].kurz
+        $kurz = Get-EinheitKurz $i
         if (-not $kd.aktiv) { [void]$gruende.Add($kurz + ' gehört nicht zum Lauf'); continue }
         if ($gedeckelt.ContainsKey($i)) { [void]$gruende.Add($kurz + ' lief unter Volllast nur mit ' + (Format-Mult $gedeckelt[$i]) + ' statt ' + (Format-Wert $werte[$i] $i) + ', ein niedrigerer Wert ändert daran nichts'); continue }
         if ([int]$werte[$i] -ge [int]$auto.obereGrenze) {
@@ -8280,7 +9078,7 @@ function Complete-Volllasttest($ergebnis, $takte, [int]$dauer, [double]$tmax, [d
         Write-Ereignis 'schritt' ((Get-EinheitName $i) + ': Wert ' + (Format-Richtung) + ' auf ' + (Format-Wert $neu $i) + ' (Volllast).') $i
     }
     if ([int]$vv.durchgang -ge 25) {
-        Write-Ereignis 'warnung' 'Höchstzahl von 25 Durchgängen erreicht, die Volllastprüfung endet. Die zuletzt gesenkten Werte sind unter Volllast nicht mehr geprüft.'
+        Write-Ereignis 'warnung' 'Höchstzahl von 25 Durchgängen erreicht, die Volllastprüfung endet. Die zuletzt geänderten Werte sind unter Volllast nicht mehr geprüft.'
         $vv.ende = $true
         return
     }
@@ -8293,6 +9091,7 @@ function Register-VolllastAbsturz($info) {
     $lauf = $Script:Lauf
     $vv = $lauf.volllast
     if ($null -eq $vv) { return }
+    Add-Endzeit 0 $false
     $grund = 'Systemabsturz unter Volllast'
     if ($info.text) { $grund += (' (' + $info.text + ')') }
     $kerne = @(@($info.kerne) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ } | Sort-Object -Unique)
@@ -8341,6 +9140,7 @@ function Complete-Lauf {
             if ($Cpu.intel) { Write-Ereignis 'warnung' ('Ohne stabilen Wert innerhalb der Grenzen: ' + ((@($instabil) | ForEach-Object { Get-EinheitName $_ }) -join ', ') + '.') }
             else { Write-Ereignis 'warnung' ('Ohne stabilen Wert innerhalb der Grenzen: Kern ' + ($instabil -join ', ') + '.') }
         }
+        Write-Endfazit
         $seite = 'Curve Optimizer'
         if ($Cpu.intel) { $seite = 'Takt je Kern' }
         Write-Ereignis 'ok' ('Lauf abgeschlossen. Die Werte fürs BIOS stehen auf der Seite „' + $seite + '“.')
@@ -8367,15 +9167,26 @@ function Complete-Lauf {
             $wo = 'Kern ' + ($betroffen -join ', ')
             if ($Cpu.intel) { $wo = (@($betroffen) | ForEach-Object { Get-EinheitName $_ }) -join ', ' }
             Write-Ereignis 'warnung' ('Prüflauf abgeschlossen mit ' + $fehler + ' Fehler(n) an ' + $wo + '.')
+        } elseif (-not $Cpu.intel -and @(@((Get-Endstand $lauf).aus) | Where-Object { $_ }).Count -gt 0) {
+            $st = Get-Endstand $lauf
+            $text = 'Prüflauf abgeschlossen: Die Einzeltests waren fehlerfrei'
+            foreach ($x in @(@('volllast', 'Volllastprüfung'), @('leerlauf', 'Leerlaufprüfung'))) {
+                if (@($st.ohne) -contains $x[0]) { $text += (', die ' + $x[1] + ' entfiel') } elseif (@($st.aus) -contains $x[0]) { $text += (', die ' + $x[1] + ' ist nicht bestanden') }
+            }
+            Write-Ereignis 'warnung' ($text + '.')
         } elseif ($vv -and -not $vv.bestanden) {
             Write-Ereignis 'warnung' 'Prüflauf abgeschlossen: Die Einzeltests waren fehlerfrei, die Volllastprüfung ist nicht bestanden.'
         } elseif ($vv -and $vv.bestanden) {
-            Write-Ereignis 'ok' 'Prüflauf abgeschlossen, alle Kerne fehlerfrei, auch unter Volllast.'
+            $auch = ', auch unter Volllast'
+            if (-not $Cpu.intel -and @((Get-Endstand $lauf).gut) -contains 'leerlauf') { $auch += ' und im Leerlauf' }
+            Write-Ereignis 'ok' ('Prüflauf abgeschlossen, alle Kerne fehlerfrei' + $auch + '.')
         } else {
             Write-Ereignis 'ok' 'Prüflauf abgeschlossen, alle Kerne fehlerfrei.'
         }
+        Write-Endfazit
     }
     Show-LaufDiagnose
+    Set-Laufumfeld 'ende'
     Save-Lauf
 }
 
@@ -8454,6 +9265,7 @@ function Resume-Abbruch {
     foreach ($kd in @($lauf.kerne)) { $tests += [int]$kd.tests }
     $stand = 'jetzt in der Endprüfung'
     if ([string]$lauf.phase -eq 'volllast') { $stand = 'jetzt in der Volllastprüfung' }
+    if ([string]$lauf.phase -eq 'leerlauf') { $stand = 'jetzt in der Leerlaufprüfung'; Reset-Leerlauf $lauf.leerlauf }
     if ([string]$lauf.phase -eq 'suche') {
         $aktiv = @($lauf.kerne | Where-Object { $_.aktiv }).Count
         $offen = @($lauf.kerne | Where-Object { $_.aktiv -and -not $_.fertig }).Count
@@ -11729,15 +12541,16 @@ function Add-LaufFehlschlag($kern, $lp, [string]$typ, [string]$grund, $wert, [in
     }
     if ($null -ne $wert -and $null -ne $kern -and ([string]$lauf.modus -ne 'pruefen' -or $null -ne $lauf.originalwerte)) { $f.wertText = Format-Wert $wert ([int]$kern) }
     if ([string]$lauf.phase -eq 'volllast') {
-        $f.zugleich = 0
-        foreach ($e in @($Cpu.einheiten)) { $f.zugleich += @($e.kerne).Count }
+        $f.zugleich = Get-KernZahl
         $f.wechsel = $false
         if ($f.programm -ne 'codetest') { $f.programm = 'ycruncher' }
         $f.abschnitt = Get-VolllastAbschnitt $lauf.volllast
         if ($lauf.volllast -and [string]$lauf.volllast.stufe -eq 'vt3') { $f.test = 'VT3' }
     }
+    # Im Leerlauf rechnet immer nur ein Augenblick lang etwas, Prüfprogramm und Lastwechsel des Laufs spielen dort keine Rolle.
+    if ([string]$lauf.phase -eq 'leerlauf') { $f.programm = 'leerlauftest'; $f.wechsel = $false }
     if ($job) {
-        if ($f.zugleich -le 1 -and $null -ne $job.lps) { $f.faeden = [Math]::Max(1, @($job.lps).Count) }
+        if ($f.zugleich -le 1 -and $null -ne $job.lps -and [string]$job.art -ne 'leerlauf') { $f.faeden = [Math]::Max(1, @($job.lps).Count) }
         $teil = $job
         if ($null -ne $job.teile) { $teil = @(@($job.teile) | Where-Object { $null -ne $lp -and @($_.lps) -contains [int]$lp })[0]; if ($null -eq $teil) { $teil = @($job.teile)[0] } }
         if ($teil) {
@@ -11752,13 +12565,14 @@ function Add-LaufFehlschlag($kern, $lp, [string]$typ, [string]$grund, $wert, [in
 }
 
 # Besteht eine Einheit später im selben Lauf mit einem sichereren Wert, steht das beim Fehler dabei. Einen Fehler unter Volllast
-# hebt nur eine bestandene Volllastprüfung auf.
-function Add-LaufErfolg([int]$kern, $wert, [bool]$volllast) {
+# hebt nur eine bestandene Volllastprüfung auf, einen im Leerlauf nur eine bestandene Leerlaufprüfung.
+function Add-LaufErfolg([int]$kern, $wert, [bool]$volllast, [string]$phase = '') {
     $lauf = $Script:Lauf
     if ($null -eq $lauf -or $null -eq $Script:Fehlschlaege -or $null -eq $wert) { return }
     $neu = $false
     foreach ($f in @($Script:Fehlschlaege.liste.ToArray())) {
         if ([string]$f.lauf -ne [string]$lauf.id -or $null -eq $f.kern -or [int]$f.kern -ne $kern -or $null -eq $f.wert -or -not $f.wertText) { continue }
+        if ([string]$f.phase -eq 'leerlauf' -and $phase -ne 'leerlauf') { continue }
         if ([string]$f.phase -eq 'suche' -or ([string]$f.phase -eq 'volllast' -and -not $volllast) -or [int]$wert -le [int]$f.wert) { continue }
         $text = Format-Wert $wert $kern
         if ([string]$f.danach -ne $text) { $f.danach = $text; $neu = $true }
@@ -11884,17 +12698,19 @@ function Show-LaufDiagnose {
 
 # Zeile eines Laufprotokolls in einen Fehlschlag. Die Texte schreiben Register-Testergebnis und Complete-Volllasttest.
 function ConvertFrom-Protokollzeile([string]$zeile, $namen) {
-    if ($zeile -match '^(\S+)\s+(?:warnung|fehler)\s+(Lauf pausiert: Temperaturgrenze erreicht: (\d+) °C (?:beim Test von (.+?)|bei der Volllastprüfung)\.|Systemabsturz unter Volllast.*? Welcher Kern)') {
+    if ($zeile -match '^(\S+)\s+(?:warnung|fehler)\s+(Lauf pausiert: Temperaturgrenze erreicht: (\d+) °C (?:beim Test von (.+?)|bei der (?:Volllast|Leerlauf)prüfung)\.|Systemabsturz (?:unter Volllast|im Leerlauf).*? Welcher Kern)') {
+        $leer = ([string]$Matches[2] -match 'Leerlauf')
         $f = @{ zeit = $Matches[1]; phase = ''; quelle = 'protokoll'; kern = $null; lp = $null; typ = 'ABSTURZ'; grund = 'Systemabsturz unter Volllast'; wert = $null; wertText = ''; takt = 0; dauer = 0; tmax = 0.0; pmax = 0.0; programm = ''; test = ''; komponente = ''; groesse = ''; wechsel = $false; zugleich = 1; abschnitt = ''; bericht = $null }
         if ($Matches[3]) {
             $f.typ = 'WAERME'; $f.tmax = [double]$Matches[3]; $f.grund = 'Temperaturgrenze erreicht: ' + $Matches[3] + ' °C'
             if ($Matches[4] -and $namen.ContainsKey([string]$Matches[4])) { $f.kern = [int]$namen[[string]$Matches[4]] }
         }
-        if ($null -eq $f.kern) { $f.phase = 'volllast'; $f.zugleich = 0; foreach ($e in @($Cpu.einheiten)) { $f.zugleich += @($e.kerne).Count } }
+        if ($leer) { $f.phase = 'leerlauf'; if ($f.typ -eq 'ABSTURZ') { $f.grund = 'Systemabsturz im Leerlauf' } }
+        elseif ($null -eq $f.kern) { $f.phase = 'volllast'; $f.zugleich = Get-KernZahl }
         return $f
     }
-    if ($zeile -notmatch '^(\S+)\s+fehler\s+(.+?) fehlgeschlagen( unter Volllast)?(?: bei (x?[+-]?\d+))?(?: in (VT3-Block[^:(]*?))?(?: nach ([\d:,.]+) (min|h))?(?: \(unter Volllast Ø ([\d,.]+) GHz\))?: (.*)$') { return $null }
-    $zeit = $Matches[1]; $name = $Matches[2]; $voll = [bool]$Matches[3]; $wertText = [string]$Matches[4]; $abschnitt = [string]$Matches[5]; $ghz = [string]$Matches[8]; $grund = [string]$Matches[9]
+    if ($zeile -notmatch '^(\S+)\s+fehler\s+(.+?) fehlgeschlagen( unter Volllast| im Leerlauf)?(?: bei (x?[+-]?\d+))?(?: in (VT3-Block[^:(]*?))?(?: nach ([\d:,.]+) (min|h))?(?: \(unter Volllast Ø ([\d,.]+) GHz\))?: (.*)$') { return $null }
+    $zeit = $Matches[1]; $name = $Matches[2]; $voll = ([string]$Matches[3] -eq ' unter Volllast'); $leer = ([string]$Matches[3] -eq ' im Leerlauf'); $wertText = [string]$Matches[4]; $abschnitt = [string]$Matches[5]; $ghz = [string]$Matches[8]; $grund = [string]$Matches[9]
     $lp = $null
     if ($name -match '^(.+), LP (\d+)$') { $name = $Matches[1]; $lp = [int]$Matches[2] }
     if (-not $namen.ContainsKey($name)) { return $null }
@@ -11904,7 +12720,8 @@ function ConvertFrom-Protokollzeile([string]$zeile, $namen) {
     if ($null -eq $lp -and $grund -match 'logical core (\d+)') { $lp = [int]$Matches[1] }
     $f = @{ zeit = $zeit; phase = ''; quelle = 'protokoll'; kern = [int]$namen[$name]; lp = $lp; typ = $typ; grund = $grund; wert = $null; wertText = $wertText; takt = 0; dauer = 0; tmax = 0.0; pmax = 0.0; programm = ''; test = ''; komponente = ''; groesse = ''; wechsel = $false; zugleich = 1; abschnitt = $abschnitt; bericht = $null }
     if ($ghz) { try { $f.takt = [int][Math]::Round([double]::Parse($ghz.Replace(',', '.'), $Script:Invariant) * 1000) } catch { } }
-    if ($voll) { $f.phase = 'volllast'; $f.zugleich = 0; foreach ($e in @($Cpu.einheiten)) { $f.zugleich += @($e.kerne).Count } }
+    if ($voll) { $f.phase = 'volllast'; $f.zugleich = Get-KernZahl }
+    if ($leer) { $f.phase = 'leerlauf' }
     if ($abschnitt) { $f.test = 'VT3' }
     return $f
 }
@@ -11935,7 +12752,8 @@ function Import-Fehlschlaege {
                     $kern = [int]$kd.index
                     if ($da.ContainsKey($laufId + '|' + ([string]$v.zeit).Substring(0, 19) + '|' + $kern)) { continue }
                     $f = @{ zeit = [string]$v.zeit; lauf = $laufId; modus = [string]$lauf.modus; phase = [string]$v.phase; quelle = 'gespeichert'; kern = $kern; lp = $v.lp; typ = [string]$v.typ; grund = [string]$v.grund; wert = $v.wert; wertText = ''; takt = [int]$v.takt; dauer = [int]$v.dauer; tmax = [double]$v.tmax; pmax = [double]$v.pmax; programm = [string]$lauf.einstellungen.programm; test = ''; komponente = ''; groesse = ''; wechsel = [bool]$lauf.einstellungen.lastwechsel.aktiv; zugleich = 1; abschnitt = ''; bericht = $null }
-                    if ($f.phase -eq 'volllast') { $f.zugleich = 0; $f.wechsel = $false; foreach ($e in @($Cpu.einheiten)) { $f.zugleich += @($e.kerne).Count }; if ($f.programm -ne 'codetest') { $f.programm = 'ycruncher' } }
+                    if ($f.phase -eq 'leerlauf') { $f.programm = 'leerlauftest'; $f.wechsel = $false }
+                    if ($f.phase -eq 'volllast') { $f.zugleich = Get-KernZahl; $f.wechsel = $false; if ($f.programm -ne 'codetest') { $f.programm = 'ycruncher' } }
                     if ($null -ne $v.wert -and ($f.modus -ne 'pruefen' -or $null -ne $lauf.originalwerte)) { $f.wertText = Format-Wert $v.wert $kern }
                     $neu += ,$f
                 }
@@ -11967,15 +12785,17 @@ function Import-Fehlschlaege {
             if ($zeile -match 'Endprüfung (der .+ )?beginnt') { $suche = $false }
             elseif ($modus -eq 'ausloten' -and $zeile -match ' fertig\. Jetzt die (P-Kerne|E-Gruppen)\.') { $suche = $true }
             # Später mit einem sichereren Wert bestanden? „P-Kern 3 bestanden bei x54“, unter Volllast gilt der zuletzt gesenkte Wert.
-            if ($zeile -match '^\S+\s+schritt\s+(.+?): Wert (?:gesenkt|angehoben) auf (\S+?)(?: \(Volllast\))?\.$') { $werte[$Matches[1]] = $Matches[2] }
-            elseif ($zeile -match '^\S+\s+ok\s+(.+?)(?:, LP \d+)? bestanden bei (x?[+-]?\d+)') { $wer = $Matches[1]; $was = $Matches[2]; foreach ($f in $imLauf) { if ([string]$f.phase -ne 'volllast' -and $namen.ContainsKey($wer) -and $f.kern -eq $namen[$wer] -and (Test-Sicherer $was ([string]$f.wertText))) { $f.danach = $was } } }
+            if ($zeile -match '^\S+\s+schritt\s+(.+?): Wert (?:gesenkt|angehoben) auf (\S+?)(?: \((?:Volllast|Leerlauf)\))?\.$') { $werte[$Matches[1]] = $Matches[2] }
+            elseif ($zeile -match '^\S+\s+ok\s+(.+?)(?:, LP \d+)? bestanden bei (x?[+-]?\d+)') { $wer = $Matches[1]; $was = $Matches[2]; foreach ($f in $imLauf) { if (@('volllast', 'leerlauf') -notcontains [string]$f.phase -and $namen.ContainsKey($wer) -and $f.kern -eq $namen[$wer] -and (Test-Sicherer $was ([string]$f.wertText))) { $f.danach = $was } } }
             elseif ($zeile -match '^\S+\s+ok\s+Volllastprüfung bestanden') { foreach ($f in $imLauf) { if ([string]$f.phase -eq 'volllast' -and $null -ne $f.kern) { $was = [string]$werte[(Get-EinheitName ([int]$f.kern))]; if (Test-Sicherer $was ([string]$f.wertText)) { $f.danach = $was } } } }
+            elseif ($zeile -match '^\S+\s+ok\s+Leerlaufprüfung bestanden') { foreach ($f in $imLauf) { if ([string]$f.phase -eq 'leerlauf' -and $null -ne $f.kern) { $was = [string]$werte[(Get-EinheitName ([int]$f.kern))]; if (Test-Sicherer $was ([string]$f.wertText)) { $f.danach = $was } } } }
             $f = ConvertFrom-Protokollzeile $zeile $namen
             if ($null -eq $f) { continue }
             $f.lauf = $id; $f.modus = $modus
             if ($modus -eq 'volllast') { $f.modus = 'pruefen' }
             if (-not $f.phase) { $f.phase = $f.modus; if ($modus -eq 'ausloten') { $f.phase = 'validierung'; if ($suche) { $f.phase = 'suche' } } }
             $f.programm = $programm
+            if ($f.phase -eq 'leerlauf') { $f.programm = 'leerlauftest' }
             if ($f.phase -eq 'volllast' -and $programm -ne 'codetest') { $f.programm = 'ycruncher' }
             if ($f.programm -eq 'prime95' -and [string]$f.grund -match '(?i)(\d+)K FFT') { $f.test = $Matches[1] + 'K' }
             if ($da.ContainsKey($id + '|' + ([string]$f.zeit).Substring(0, [Math]::Min(19, ([string]$f.zeit).Length)) + '|' + $f.kern)) { continue }
@@ -12037,6 +12857,7 @@ function Get-TestProfil($f) {
     switch ([string]$f.programm) {
         'ramtest' { $p.ram = $true; $p.name = 'RAM-Test'; return $p }
         'codetest' { $p.teil = 'code'; $p.name = 'Code-Test'; if ($test) { $p.name += ', Abschnitt ' + $test }; return $p }
+        'leerlauftest' { $p.name = 'Leerlauf-Test'; if ($test) { $p.name += ', Muster ' + $test }; return $p }
         'prime95' {
             $p.teil = 'gleitkomma'; $p.name = 'Prime95'
             if ($test -match '^(\d+)K$') { $p.name += ' ' + $test; $p.ram = ([int]$Matches[1] * 8.0 / 1024 * $zugleich) -gt (Get-L3Mb) } else { $p.unklar = $true }
@@ -12068,7 +12889,7 @@ function Get-TestListe($fehler) {
         $p = Get-TestProfil $f
         if (-not $p.name) { continue }
         $text = 'in ' + [string]$p.name
-        if ($p.teil -eq 'code') { $text = 'im ' + [string]$p.name } elseif ($p.teil) { $text += ' (' + $teile[$p.teil] + ')' }
+        if ($p.teil -eq 'code' -or [string]$f.programm -eq 'leerlauftest') { $text = 'im ' + [string]$p.name } elseif ($p.teil) { $text += ' (' + $teile[$p.teil] + ')' }
         if ($je.ContainsKey($text)) { $je[$text]++ } else { $je[$text] = 1 }
     }
     return (@(foreach ($k in @($je.Keys | Sort-Object { [int]$je[$_] } -Descending)) { (Format-Mal $je[$k]) + ' ' + $k }) -join ', ')
@@ -12503,7 +13324,7 @@ function Get-FehlerartText($fehler, [string]$tests = '') {
     if (@($fehler).Count -eq 1) {
         $satz = @{ RECHENFEHLER = 'Falsches Ergebnis'; PROZESS = 'Das Prüfprogramm stürzte ab'; LAST = 'Das Prüfprogramm blieb hängen'; WHEA = 'Windows meldete einen Fehler im Prozessor'; ABSTURZ = 'Der PC stürzte ab' }[[string]@($fehler)[0].typ]
         if ($satz -and $tests) {
-            if ([string]@($fehler)[0].typ -ne 'RECHENFEHLER') { $satz += ', während ' + ($tests -replace '^einmal (in|im) ', '') + ' lief' }
+            if ([string]@($fehler)[0].typ -ne 'RECHENFEHLER') { $satz += ', während ' + ($tests -replace '^einmal im ', 'der ' -replace '^einmal in ', '') + ' lief' }
             else { $satz += ' ' + ($tests -replace '^einmal ', '') }
         }
         if ($satz) { return ($satz + '.') }
@@ -12545,7 +13366,7 @@ function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach, $beleg = $nu
     $heiss = ($tmax -ge $grenze - 5)
     # Beim Prüfen ist der eingestellte Wert manchmal nicht lesbar, dann steht der gemessene Takt da.
     if (-not $wertText -and $mhz -gt 0 -and $null -ne $letzter.kern -and [int]$letzter.kern -eq $kern) { $x.name = $name + ' bei ' + (Format-Takt $mhz) }
-    $leerlauf = (@($liste | Where-Object { $_.nebenbei -or ($null -ne $_.kern -and [int]$_.kern -ne $kern -and [int]$_.zugleich -le 1) }).Count -eq $liste.Count)
+    $leerlauf = (@($liste | Where-Object { [string]$_.phase -eq 'leerlauf' -or $_.nebenbei -or ($null -ne $_.kern -and [int]$_.kern -ne $kern -and [int]$_.zugleich -le 1) }).Count -eq $liste.Count)
     $mitRam = (@($liste | Where-Object { (Get-TestProfil $_).ram }).Count -eq $liste.Count)
     $text = @()
     $text += (Get-FehlerartText $liste (Get-TestListe $liste))
@@ -12575,6 +13396,7 @@ function New-KernStelle([int]$kern, $liste, $lauf, $spur, $schwach, $beleg = $nu
         $geprueft = @($liste | Where-Object { $null -ne $_.kern -and [int]$_.kern -ne $kern } | ForEach-Object { Get-EinheitName ([int]$_.kern) } | Select-Object -Unique)
         $satz = 'Geprüft wurde gerade ein anderer Kern'
         if ($geprueft.Count -gt 0) { $satz = 'Geprüft wurde gerade ' + ($geprueft -join ' und ') }
+        elseif (@($liste | Where-Object { [string]$_.phase -eq 'leerlauf' }).Count -gt 0) { $satz = 'Es war die Leerlaufprüfung, alle Kerne ruhten und wurden nur kurz geweckt' }
         $text += ($satz + '. ' + $name + ' hatte kaum zu tun: Es fehlt Spannung bei niedrigem Takt oder beim Aufwachen aus dem Ruhezustand.')
     } elseif ($nurAbsturz -and $allein.Count -gt 0) {
         $text += 'Der Kern rechnete dabei allein und ist deshalb am ehesten schuld. Sicher ist das nicht: Auch ein anderer Kern im Leerlauf oder der RAM kann Windows zum Absturz bringen.'
@@ -12672,6 +13494,7 @@ function New-AbsturzStelle($f) {
     if ($b) { $x.text = @($b.text) } else { $x.text = @(([string]$f.grund).TrimEnd('.') + '.') }
     $wann = 'während des Tests'
     if ([int]$f.zugleich -gt 1) { $wann = 'unter Volllast' }
+    if ([string]$f.phase -eq 'leerlauf') { $wann = 'im Leerlauf' }
     $rat = @()
     switch ($art) {
         'waerme' { $x.staerke = 'eindeutig'; $rat = @(@{ id = 'grenzen'; text = 'Leistung begrenzen und die Kühlung prüfen: Sitz des Kühlers, Wärmeleitpaste, Pumpe, Lüfter.' }, 'llc') }
@@ -12686,6 +13509,9 @@ function New-AbsturzStelle($f) {
             if ([int]$f.zugleich -gt 1) {
                 if ($art -eq 'ohnespur') { $rat += 'Ging der PC schlagartig aus, die 8-poligen CPU-Stecker am Board und das Netzteil prüfen.' }
                 $rat += 'llc'; $rat += 'grenzen'
+            }
+            if ([string]$f.phase -eq 'leerlauf') {
+                $rat = @(@{ id = 'co'; text = 'Alle Kerne im Curve Optimizer um 1 bis 2 anheben und die Leerlaufprüfung wiederholen.' }, 'Stürzt der PC auch ohne Curve Optimizer im Leerlauf ab, liegt es an RAM, Treibern oder Netzteil.')
             }
         }
     }
@@ -15585,7 +16411,14 @@ function Get-Status($abfrage) {
             aktiveKerne = $aktive; fertigeKerne = $fertige; programm = $lauf.einstellungen.programm
             laufzeit = (Get-Laufzeit $lauf.einstellungen)
             fortsetzbar = (Test-AbbruchFortsetzbar); blockName = $null; tests = 0; volllast = $lauf.volllast
-            nurVolllast = [bool]$lauf.nurVolllast
+            nurVolllast = [bool]$lauf.nurVolllast; leerlauf = $null; endstand = $null
+        }
+        if (-not $Cpu.intel) {
+            $laufKurz.leerlauf = $lauf.leerlauf
+            if ($lauf.endstand) {
+                $laufKurz.endstand = @{ runde = [int]$lauf.endstand.runde; sekunden = [int]$lauf.endstand.sekunden; fehler = [int]$lauf.endstand.fehler; ziel = 0 }
+                if (Test-Nacht $lauf) { $laufKurz.endstand.ziel = 3600 * [int]$lauf.einstellungen.endpruefung.stunden }
+            }
         }
         if ($lauf.bloecke) { $laufKurz.blockName = [string]@($lauf.bloecke)[[int]$lauf.block].name }
         foreach ($kd in @($lauf.kerne)) { $laufKurz.tests = [int]$laufKurz.tests + [int]$kd.tests }
@@ -15600,6 +16433,7 @@ function Get-Status($abfrage) {
             zeilen = @($job.letzteZeilen.ToArray() | Select-Object -Last 4)
             tempMax = [double]$job.tempMax; lastwechsel = $null; runden = $job.runden; kompilate = $job.kompilate; stufe = $job.stufe
         }
+        if ([string]$job.art -eq 'leerlauf') { $jobInfo.leerlauf = @{ aufwachen = $job.aufwachen; last = $job.last; taktTief = $job.taktTief; taktHoch = $job.taktHoch; schlaf = (Get-SchlafAnteil $job) } }
         if ($job.lastwechsel) { try { $jobInfo.lastwechsel = [int][Lastwechsel]::Wechsel } catch { } }
     }
 
@@ -15670,6 +16504,10 @@ function Get-Status($abfrage) {
         if ($bewertung) { $uebertaktet = @($bewertung.flags) }
     } catch { }
 
+    # Geht dabei etwas schief, fehlt nur diese Anzeige und nicht der ganze Status.
+    $biosInfo = $null
+    try { $biosInfo = Get-BiosInfo } catch { if (-not $Script:BiosStoerung) { $Script:BiosStoerung = $true; Write-LogFehler 'warnung' ('Stand zum BIOS: ' + $_.Exception.Message) $_ } }
+
     $profilListe = @()
     $profilAuto = ''
     if ($Script:ProfilDaten) {
@@ -15681,7 +16519,7 @@ function Get-Status($abfrage) {
         version = $Script:Version; port = $Script:PortAktiv; daten = $Pfade.Daten; altOrdner = $Script:AltOrdner; log = $Script:LogDatei; fern = $Script:Fern
         cpu = $Cpu; vor = $Script:Vor; apicQuelle = $Script:ApicQuelle
         komp = $Script:KompStatus; co = $Script:CoCache; live = $Script:Live
-        smu = $Script:Smu; pbo = @{ aktuell = $Script:Pbo; start = $Script:PboStart }; rang = $Script:Rang
+        smu = $Script:Smu; pbo = @{ aktuell = $Script:Pbo; start = $Script:PboStart }; rang = $Script:Rang; biosCo = $biosInfo
         profile = @{ liste = $profilListe; automatik = $profilAuto }
         einstVersion = $Script:EinstVersion; laufVersion = $Script:LaufVersion; benchVersion = $Script:BenchVersion; ramVersion = $Script:RamVersion
         fabricVersion = $Script:FabricVersion; diagnoseVersion = $Script:DiagnoseVersion; kernVersion = $Script:KernVersion; buchVersion = $Script:BuchVersion
@@ -15896,9 +16734,65 @@ function Update-Fernanzeige {
     if ($f.fehler) { Write-Ereignis 'warnung' ('Fernanzeige: ' + $f.fehler) }
 }
 
+# ZenStep: Die Abschnitte der Endprüfung zählen nach ihrer geplanten Zeit, über Nacht zählt die geprüfte Zeit. Beim Ausloten kommt davor die
+# Suche: Ein fertiger Kern zählt ganz, ein offener nach dem Weg seines stabilen Werts vom Start zur Untergrenze (höchstens 80 %).
+function Get-ZenFortschritt($lauf) {
+    $einst = $lauf.einstellungen
+    $modus = [string]$lauf.modus
+    $phase = [string]$lauf.phase
+    $nacht = (Test-Nacht $lauf)
+    $anzahl = [Math]::Max(1, @($lauf.reihenfolge).Count)
+    $laufend = 0.0
+    if ($Script:Job) { $laufend = [Math]::Min([double]$Script:Job.dauer, ([DateTime]::Now - $Script:Job.start).TotalSeconds) }
+    # pos zählt schon den laufenden Kern mit, von ihm gilt nur der geprüfte Teil.
+    $innen = [double]$lauf.pos
+    if ($Script:Job -and $null -ne $Script:Job.kern) { $innen = $innen - 1 + $laufend / [Math]::Max(1.0, [double]$Script:Job.dauer) }
+    $innen = [Math]::Max(0.0, [Math]::Min(1.0, $innen / $anzahl))
+    $zyklen = [int]$einst.automatik.validierungsZyklen
+    if ($modus -eq 'absichern' -and $zyklen -lt 1) { $zyklen = 1 }
+    if ($modus -eq 'pruefen') {
+        $zyklen = [int]$einst.pruefen.zyklen
+        if ($zyklen -le 0) { if (-not $nacht) { return $null }; $zyklen = 1 }
+    }
+    $einzeln = [double]$anzahl * $zyklen * (Get-Laufzeit $einst)
+    $voll = 0.0
+    if (Test-VolllastVorgesehen $lauf) { $voll = 60.0 * (Get-VolllastGesamt $einst) }
+    $leer = 0.0
+    if (Test-LeerlaufVorgesehen $lauf) { $leer = 60.0 * [int]$einst.endpruefung.leerlaufMinuten }
+    $runde = $einzeln + $voll + $leer
+    $ende = 0.0
+    if ($phase -eq 'volllast') { $ende = $einzeln + $voll * $(if ($lauf.volllast -and $lauf.volllast.ende) { 1.0 } else { Get-VolllastAnteil $lauf.volllast }) }
+    elseif ($phase -eq 'leerlauf') { $ende = $einzeln + $voll + $leer * $(if ($lauf.leerlauf -and $lauf.leerlauf.ende) { 1.0 } else { [Math]::Min(1.0, $laufend / [Math]::Max(1.0, $leer)) }) }
+    elseif ($phase -eq 'pruefen') { $ende = $einzeln * [Math]::Min(1.0, (([int]$lauf.zyklus - 1) + $innen) / $zyklen) }
+    elseif ($phase -ne 'suche') { $ende = $einzeln * [Math]::Min(1.0, ([int]$lauf.fehlerfreieZyklen + $innen) / [Math]::Max(1, $zyklen)) }
+    $anteil = $ende / [Math]::Max(1.0, $runde)
+    if ($nacht -and $phase -ne 'suche') {
+        $st = Get-Endstand $lauf
+        $anteil = ([double]$st.sekunden + $laufend) / [Math]::Max($runde, 3600.0 * [int]$einst.endpruefung.stunden)
+    }
+    $anteil = [Math]::Max(0.0, [Math]::Min(1.0, $anteil))
+    if ($modus -ne 'ausloten') { return [int][Math]::Min(99, [Math]::Floor(100 * $anteil)) }
+    $anteilSuche = 75.0
+    if ($nacht) { $anteilSuche = 55.0 } elseif ($runde -le 0) { $anteilSuche = 100.0 }
+    $gefunden = 1.0
+    if ($phase -eq 'suche') {
+        $untere = [int]$einst.automatik.untereGrenze
+        $summe = 0.0
+        $aktive = @($lauf.kerne | Where-Object { $_.aktiv })
+        foreach ($kd in $aktive) {
+            if ($kd.fertig) { $summe += 1.0; continue }
+            $spanne = [int]$kd.start - $untere
+            if ($spanne -gt 0 -and $null -ne $kd.stabil) { $summe += 0.8 * [Math]::Max(0.0, [Math]::Min(1.0, ([int]$kd.start - [int]$kd.stabil) / [double]$spanne)) }
+        }
+        $gefunden = $summe / [Math]::Max(1, $aktive.Count)
+    }
+    return [int][Math]::Min(99, [Math]::Floor($anteilSuche * $gefunden + (100.0 - $anteilSuche) * $anteil))
+}
+
 # Fortschritt eines Laufs in Prozent, geschätzt aus Suche, Endprüfung und Zyklen; $null bei Prüfen ohne Ende.
 function Get-LaufFortschritt($lauf) {
     if ([string]$lauf.status -eq 'fertig') { return 100 }
+    if (-not $Cpu.intel) { return (Get-ZenFortschritt $lauf) }
     $einst = $lauf.einstellungen
     $innen = [Math]::Min(1.0, [double]$lauf.pos / [Math]::Max(1, @($lauf.reihenfolge).Count))
     $zyklen = [int]$einst.automatik.validierungsZyklen
@@ -16060,6 +16954,8 @@ function Get-FernStatus {
         } catch { }
         $zyklen = [int]$lauf.einstellungen.automatik.validierungsZyklen
         if ([string]$lauf.modus -eq 'pruefen') { $zyklen = [int]$lauf.einstellungen.pruefen.zyklen }
+        # Über Nacht hat auch ein Prüfen ohne Ende einen Zyklus je Runde.
+        if ($zyklen -le 0 -and (Test-Nacht $lauf)) { $zyklen = 1 }
         $fortsetzenIn = $null
         if ($Script:FortsetzenUm) { $fortsetzenIn = [int][Math]::Max(0, [Math]::Ceiling(($Script:FortsetzenUm - [DateTime]::Now).TotalSeconds)) }
         $s.lauf = @{
@@ -16072,10 +16968,19 @@ function Get-FernStatus {
         if ($lauf.bloecke) { $s.lauf.blockName = [string]@($lauf.bloecke)[[int]$lauf.block].name }
         $s.lauf.durchgang = $null
         $s.lauf.abschnitt = ''
-        if ($lauf.volllast) { $s.lauf.durchgang = [int]$lauf.volllast.durchgang; $s.lauf.abschnitt = Get-VolllastAbschnitt $lauf.volllast }
+        $s.lauf.runde = 1
+        if (-not $Cpu.intel -and $lauf.endstand) { $s.lauf.runde = [int]$lauf.endstand.runde }
+        if ([string]$lauf.phase -eq 'leerlauf') { if ($lauf.leerlauf) { $s.lauf.durchgang = [int]$lauf.leerlauf.durchgang } }
+        elseif ($lauf.volllast) { $s.lauf.durchgang = [int]$lauf.volllast.durchgang; $s.lauf.abschnitt = Get-VolllastAbschnitt $lauf.volllast }
     }
     $s.einheiten = Get-FernEinheiten $lauf
-    if ($Script:Job -and $lauf -and [string]$Script:Job.art -eq 'volllast') {
+    if ($Script:Job -and $lauf -and [string]$Script:Job.art -eq 'leerlauf') {
+        $job = $Script:Job
+        $s.test = @{
+            einheit = 'Alle Kerne ruhen'; kern = $null; anzeige = ''; programm = [string]$job.programm; name = [string]$job.test
+            sekunden = [int]([DateTime]::Now - $job.start).TotalSeconds; dauer = $job.dauer; takt = $null
+        }
+    } elseif ($Script:Job -and $lauf -and [string]$Script:Job.art -eq 'volllast') {
         $job = $Script:Job
         $takt = $null
         if ($Script:Live -and $Script:Live.taktLp) {
@@ -16083,6 +16988,10 @@ function Get-FernStatus {
             $zahl = 0
             foreach ($lp in @($job.lps)) { $t = [int]$Script:Live.taktLp[[int]$lp]; if ($t -gt 0) { $summe += $t; $zahl++ } }
             if ($zahl -gt 0) { $takt = [int][Math]::Round($summe / $zahl) }
+        } elseif ($Script:Live -and $Script:Live.takt) {
+            # AMD misst den Takt je Kern.
+            $liste = @(@($Script:Live.takt) | Where-Object { [int]$_ -gt 0 })
+            if ($liste.Count -gt 0) { $takt = [int][Math]::Round(($liste | Measure-Object -Average).Average) }
         }
         $s.test = @{
             einheit = 'Alle Kerne gleichzeitig'; kern = $null; anzeige = ''; programm = [string]$job.programm; name = [string]$job.test
@@ -16184,6 +17093,7 @@ function Invoke-Anfrage($kontext) {
             '/api/lauf/verwerfen'       { $null = Clear-Lauf }
             '/api/co/lesen'             { $null = Update-CoCache; $ergebnis = @{ ok = $true; co = $Script:CoCache } }
             '/api/co/setzen'            { $null = Set-CoManuell $daten.werte }
+            '/api/bios/schreiben'       { $null = Write-BiosWerte $daten }
             '/api/benchmark/start'      { $null = Start-Benchmark $daten }
             '/api/benchmark/abbrechen'  { $null = Stop-Benchmark }
             '/api/benchmarks'           { $ergebnis = Get-BenchmarkVerlauf }
@@ -16250,7 +17160,482 @@ function Set-CoManuell($werte) {
     if ($Script:Bench -and $Script:Bench.status -eq 'laeuft') { throw 'Während eines Benchmarks lassen sich die Werte nicht von Hand setzen.' }
     $liste = @(@($werte) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
     Set-CoWerte $liste
+    Set-Laufeingriff $false
     Write-Ereignis 'info' ('CO-Werte gesetzt (gültig bis zum Neustart): ' + (($liste | ForEach-Object { Format-Co $_ }) -join ', '))
+}
+
+# ============================================================== Curve Optimizer dauerhaft ins BIOS schreiben (ZenStep)
+# Aus dem BIOS gelten die Werte ab dem nächsten Neustart, auch schon bevor Windows startet. Ein zu tiefer Wert könnte den Start
+# verhindern, dann hilft nur ein CMOS-Reset. ZenStep schreibt deshalb nur Werte, die ein kompletter Gesamttest bestanden hat: jeder Kern
+# einzeln, alle zusammen unter Volllast und im Leerlauf, mit denselben PBO-Grenzen und derselben BIOS-Version, die nach dem Neustart
+# gelten. Beim ersten Mal geht je BIOS-Version eine Probe voraus: kleine Werte, die jeder Kern sicher schafft, für jeden Kern ein anderer.
+# Kommen sie nach dem Neustart genau so im Prozessor an, stimmen Kernnummer, Vorzeichen und Betrag.
+
+$Script:BiosQuelle = @'
+using System;
+using System.Globalization;
+using System.Management;
+
+// Der Weg, auf dem auch Ryzen Master Werte ins BIOS schreibt: die WMI-Klasse AMD_ACPI, die das BIOS über ACPI bereitstellt. Was es
+// annimmt, legt es in seinen Einstellungen ab und wendet es beim nächsten Start an. StepOC schreibt damit ausschließlich den Curve
+// Optimizer. Andere Nummern und die Methode Init kommen hier mit Absicht nicht vor.
+public static class BiosZugriff
+{
+    const uint CurveOptimizer = 0x5000A;
+
+    public static int Fassung = -1;
+    public static int Hoechstens;
+    public static string Grund = "";
+    // Die ersten Byte der letzten Antwort, fürs Protokoll
+    public static string Antwort = "";
+
+    static ManagementObject Geraet()
+    {
+        using (ManagementObjectSearcher suche = new ManagementObjectSearcher("root\\wmi", "SELECT * FROM AMD_ACPI"))
+        {
+            foreach (ManagementObject o in suche.Get()) return o;
+        }
+        return null;
+    }
+
+    static ManagementBaseObject Rufen(ManagementObject geraet, string methode, string eingabe, object wert)
+    {
+        ManagementBaseObject ein = null;
+        if (eingabe != null)
+        {
+            ein = geraet.GetMethodParameters(methode);
+            ein[eingabe] = wert;
+        }
+        return geraet.InvokeMethod(methode, ein, null);
+    }
+
+    static object Feld(ManagementBaseObject o, string name)
+    {
+        return o == null ? null : o[name];
+    }
+
+    static uint Zahl(object wert)
+    {
+        return wert == null ? 0 : Convert.ToUInt32(wert, CultureInfo.InvariantCulture);
+    }
+
+    static bool Kennt(ManagementObject geraet, string liste)
+    {
+        try
+        {
+            uint[] nummern = Feld(Feld(Rufen(geraet, liste, null, null), "pack") as ManagementBaseObject, "ID") as uint[];
+            return nummern != null && Array.IndexOf(nummern, CurveOptimizer) >= 0;
+        }
+        catch (ManagementException)
+        {
+            // Die zweite Liste gibt es nicht auf jedem Board.
+            return false;
+        }
+    }
+
+    // Nimmt dieses BIOS den Curve Optimizer auf diesem Weg an? Hier wird nur gelesen.
+    public static bool Pruefen()
+    {
+        Fassung = -1;
+        Hoechstens = 0;
+        Grund = "";
+        ManagementObject geraet = Geraet();
+        if (geraet == null)
+        {
+            Grund = "Das BIOS hat die Schnittstelle nicht, die auch Ryzen Master dafür nutzt.";
+            return false;
+        }
+        Fassung = (int)Zahl(Feld(Rufen(geraet, "QueryVersion", null, null), "version"));
+        // Wie Ryzen Master: Den Curve Optimizer gibt es dort erst ab Fassung 5.
+        if (Fassung < 5 || (!Kennt(geraet, "GetObjectID") && !Kennt(geraet, "GetObjectID2")))
+        {
+            Grund = "Das BIOS nimmt den Curve Optimizer auf diesem Weg nicht an.";
+            return false;
+        }
+        ManagementBaseObject bereich = Feld(Rufen(geraet, "GetMinMaxSteppingValues", "ID", CurveOptimizer), "pack") as ManagementBaseObject;
+        uint max = Zahl(Feld(bereich, "Max"));
+        if (Zahl(Feld(bereich, "Value")) != CurveOptimizer || Zahl(Feld(bereich, "Min")) != 0 || max < 1 || max > 100 || Zahl(Feld(bereich, "Stepping")) > 1)
+        {
+            Grund = "Das BIOS nennt für den Curve Optimizer keinen brauchbaren Bereich.";
+            return false;
+        }
+        Hoechstens = (int)max;
+        return true;
+    }
+
+    // Einen Kern schreiben. platz: CCD mal 8 plus Kern im CCD. betrag: 20 heißt −20, etwas anderes als Minus gibt es auf diesem Weg nicht.
+    // Aufbau: Bit 28 bis 31 Art (2 = je Kern), Bit 24 immer 1, Bit 16 bis 23 Kern, Bit 0 bis 15 Betrag. Rückgabe: null oder der Grund.
+    public static string Schreiben(int platz, int betrag)
+    {
+        if (platz < 0 || platz > 255 || betrag < 0 || betrag > Hoechstens) return "unzulässiger Wert";
+        return Befehl(0x21000000u | ((uint)platz << 16) | (uint)betrag);
+    }
+
+    // Art 0: Curve Optimizer aus. Nur für den Fall, dass das BIOS mittendrin einen Kern ablehnt.
+    public static string Ausschalten()
+    {
+        return Befehl(0x01000000u);
+    }
+
+    // Übergeben werden Nummer und Wert, je 32 Bit. Ab Byte 2 der Antwort steht der Status, 0 heißt angenommen (so beschreibt es AMD für
+    // seinen Linux-Treiber).
+    static string Befehl(uint wert)
+    {
+        Antwort = "";
+        try
+        {
+            ManagementObject geraet = Geraet();
+            if (geraet == null) return "Schnittstelle nicht erreichbar";
+            byte[] ein = new byte[8];
+            Buffer.BlockCopy(BitConverter.GetBytes(CurveOptimizer), 0, ein, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(wert), 0, ein, 4, 4);
+            byte[] aus = Feld(Feld(Rufen(geraet, "RunCommand", "Inbuf", ein), "Outbuf") as ManagementBaseObject, "Result") as byte[];
+            if (aus == null || aus.Length < 6) return "keine Antwort";
+            Antwort = "0x" + wert.ToString("X8", CultureInfo.InvariantCulture) + ", Antwort " + BitConverter.ToString(aus, 0, Math.Min(12, aus.Length)).Replace('-', ' ');
+            uint status = BitConverter.ToUInt32(aus, 2);
+            return status == 0 ? null : "Status 0x" + status.ToString("X", CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+}
+'@
+
+# So viele Minuten muss jeder Kern in jedem Abschnitt ohne Fehler gelaufen sein.
+$Script:BiosMinuten = @{ einzeln = 5; volllast = 30; leerlauf = 30 }
+# Werte der Probe bei höchstens 15. Die Folge ist so gewählt, dass vertauschte, gespiegelte oder verschobene Kerne, ein Wert für alle
+# und ein falsches Vorzeichen beim Zurücklesen auffallen.
+$Script:BiosMuster = @(3, 10, 6, 13, 0, 9, 15, 4, 12, 1, 8, 14, 5, 11, 2, 7)
+$Script:Grenzarten = @(@('ppt', 'PPT', ' W'), @('tdc', 'TDC', ' A'), @('edc', 'EDC', ' A'), @('skalar', 'PBO-Skalar', '×'), @('fmax', 'Boost-Grenze', ' MHz'))
+
+# Prozessor, Board und BIOS-Version. Ändern kann sich das nur mit einem Neustart.
+function Get-Systemstand {
+    if ($null -eq $Script:Systemstand) {
+        $s = @{ cpu = [string]$Cpu.name; board = ''; bios = '' }
+        try {
+            $s.board = ([string](@(Get-CimInstance -ClassName Win32_BaseBoard -ErrorAction Stop)[0].Product)).Trim()
+            $s.bios = ([string](@(Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop)[0].SMBIOSBIOSVersion)).Trim()
+        } catch { Write-Log 'info' ('Board und BIOS-Version: ' + $_.Exception.Message) }
+        $Script:Systemstand = $s
+    }
+    return $Script:Systemstand
+}
+
+function Test-SystemGleich($a, $b) {
+    if ($null -eq $a -or $null -eq $b -or -not $a.bios) { return $false }
+    return ([string]$a.cpu -eq [string]$b.cpu -and [string]$a.board -eq [string]$b.board -and [string]$a.bios -eq [string]$b.bios)
+}
+
+function Get-Grenzstand {
+    $smu = $Script:Smu
+    $pbo = $Script:Pbo
+    if ($null -eq $smu) { $smu = @{} }
+    if ($null -eq $pbo) { $pbo = @{} }
+    return @{ ppt = $smu.pptGrenze; tdc = $smu.tdcGrenze; edc = $smu.edcGrenze; skalar = $pbo.skalar; fmax = $pbo.fmax }
+}
+
+# Worin sich zwei Stände der Grenzen unterscheiden, etwa „PPT 250 statt 353 W“. Was auf einer Seite fehlt, zählt nicht.
+function Compare-Grenzen($ist, $soll) {
+    if ($null -eq $ist -or $null -eq $soll) { return }
+    foreach ($g in $Script:Grenzarten) {
+        $a = $ist[$g[0]]
+        $b = $soll[$g[0]]
+        if ($null -eq $a -or $null -eq $b -or [Math]::Abs([double]$a - [double]$b) -lt 0.5) { continue }
+        $g[1] + ' ' + (Get-Ganzzahl $a) + ' statt ' + (Get-Ganzzahl $b) + $g[2]
+    }
+}
+
+# Womit ein Lauf prüft, soweit es fürs BIOS zählt. Einmal am Anfang und einmal am Ende.
+function Set-Laufumfeld([string]$wann) {
+    $lauf = $Script:Lauf
+    if ($Cpu.intel -or $null -eq $lauf -or -not $Script:NativeOk -or -not [CoZugriff]::Bereit) { return }
+    if ($wann -eq 'start') { $lauf.umfeld = @{ system = (Get-Systemstand); start = $null; ende = $null; eingriff = $false } }
+    if ($null -eq $lauf.umfeld) { return }
+    try {
+        Update-SmuMessung
+        Update-PboGrenzen
+        $lauf.umfeld[$wann] = @{ grenzen = (Get-Grenzstand); co = (Get-CoWerte) }
+    } catch { Write-Log 'info' ('Umfeld des Laufs: ' + $_.Exception.Message) }
+}
+
+# Ändert jemand in einer Pause die Grenzen, ist nicht mehr sicher, womit der Lauf geprüft hat. CO-Werte setzt er selbst, nur beim Prüfen nicht.
+function Set-Laufeingriff([bool]$grenzen) {
+    $lauf = $Script:Lauf
+    if ($null -eq $lauf -or [string]$lauf.status -ne 'pausiert' -or $null -eq $lauf.umfeld) { return }
+    if (-not $grenzen -and [string]$lauf.modus -ne 'pruefen') { return }
+    $lauf.umfeld.eingriff = $true
+    Save-Lauf
+}
+
+# Zu welchem Abschnitt der Endprüfung eine Phase gehört; leer bei der Suche.
+function Get-Abschnittsart([string]$phase) {
+    if (@('volllast', 'leerlauf') -contains $phase) { return $phase }
+    if ($phase -eq 'suche') { return '' }
+    return 'einzeln'
+}
+
+# So viele Sekunden hat ein Kern in einem Abschnitt bestanden, mit seinem Endwert oder einem schärferen. Was vor dem letzten Fehler in
+# diesem Abschnitt lag, zählt nicht.
+function Get-Pruefzeit($kd, [string]$abschnitt, [int]$wert, $ab) {
+    $summe = 0
+    foreach ($v in @($kd.verlauf)) {
+        if ($null -eq $v -or (Get-Abschnittsart ([string]$v.phase)) -ne $abschnitt) { continue }
+        if (-not $v.ok) { $summe = 0; continue }
+        if ([int]$v.wert -gt $wert) { continue }
+        if ($null -ne $ab) {
+            $zeit = ConvertFrom-Zeitstempel $v.zeit
+            if ($null -eq $zeit -or $zeit -lt $ab) { continue }
+        }
+        $summe += [int]$v.dauer
+    }
+    return $summe
+}
+
+function Format-Kernliste($kerne) { return ('Kern ' + (Format-Namen @($kerne))) }
+
+# Ist der letzte Lauf ein bestandener Gesamttest, dessen Werte ins BIOS dürfen? Rückgabe: die Werte und alles, was dagegen spricht.
+# $null, solange es keinen fertigen Lauf gibt.
+function Test-BiosLauf {
+    $lauf = $Script:Lauf
+    if ($null -eq $lauf -or [string]$lauf.status -ne 'fertig') { return $null }
+    $pruefen = ([string]$lauf.modus -eq 'pruefen')
+    $werte = $lauf.endwerte
+    if ($pruefen) { $werte = $lauf.originalwerte }
+    $werte = @(@($werte) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+    if ($werte.Count -ne [int]$Cpu.kerne -or @($lauf.kerne).Count -ne $werte.Count) { return @{ werte = $null; gruende = @('Die geprüften Werte sind nicht bekannt.') } }
+    $g = @()
+    $st = Get-Endstand $lauf
+    # Beim Prüfen ändert ZenStep nichts, dort zählt jeder Fehler.
+    $mitFehlern = ($pruefen -and ([int]$st.fehler -gt 0 -or @(@($lauf.kerne) | Where-Object { [int]$_.fehler -gt 0 }).Count -gt 0))
+
+    # Im Test müssen dieselben Bedingungen gegolten haben wie nach dem Neustart.
+    $u = $lauf.umfeld
+    if ($null -eq $u -or $null -eq $u.start -or $null -eq $u.ende) {
+        $g += 'Zu diesem Lauf fehlen die PBO-Grenzen und die BIOS-Version, er stammt wohl noch aus einer älteren Version.'
+    } else {
+        $system = Get-Systemstand
+        if ([string]$u.system.cpu -ne [string]$system.cpu -or [string]$u.system.board -ne [string]$system.board) { $g += 'Der Lauf gehört zu einem anderen Prozessor oder Board.' }
+        elseif (-not $system.bios) { $g += 'Die BIOS-Version lässt sich nicht lesen.' }
+        elseif ([string]$u.system.bios -ne [string]$system.bios) { $g += ('Seit dem Lauf hat sich die BIOS-Version geändert (' + [string]$u.system.bios + ', jetzt ' + [string]$system.bios + ').') }
+        $unterwegs = @(Compare-Grenzen $u.ende.grenzen $u.start.grenzen)
+        $danach = @(Compare-Grenzen $u.ende.grenzen $Script:PboStart)
+        $bekannt = @($Script:Grenzarten | Where-Object { $null -ne $Script:PboStart -and $null -ne $Script:PboStart[$_[0]] -and $null -ne $u.ende.grenzen[$_[0]] })
+        if ($bekannt.Count -eq 0) { $g += 'Die PBO-Grenzen lassen sich nicht lesen.' }
+        elseif ($unterwegs.Count -gt 0) { $g += ('Während des Laufs änderten sich die Grenzen, am Ende galten ' + ($unterwegs -join ', ') + '.') }
+        elseif ($danach.Count -gt 0) { $g += ('Im Test galten andere Grenzen als aus dem BIOS: ' + ($danach -join ', ') + '.') }
+        if ($u.eingriff) { $g += 'In einer Pause wurden Werte von Hand geändert.' }
+        elseif ($pruefen -and -not $mitFehlern -and -not (Test-CoGleich $u.start.co $u.ende.co)) { $g += 'Am Ende des Laufs galten andere CO-Werte als am Anfang.' }
+    }
+    $whea = $lauf.einstellungen.whea
+    if (-not $whea.aktiv -or -not $whea.alsFehler) { $g += 'WHEA-Meldungen zählten im Lauf nicht als Fehler.' }
+
+    $instabil = @()
+    $ohne = @()
+    $plus = @()
+    for ($i = 0; $i -lt $werte.Count; $i++) {
+        if ($lauf.kerne[$i].instabil) { $instabil += [string]$i }
+        if (-not $lauf.kerne[$i].aktiv -and $werte[$i] -ne 0) { $ohne += [string]$i }
+        if ($werte[$i] -gt 0) { $plus += [string]$i }
+    }
+    if ($instabil.Count -gt 0) { $g += ((Format-Kernliste $instabil) + $(if ($instabil.Count -eq 1) { ' hat' } else { ' haben' }) + ' keinen stabilen Wert.') }
+    if ($ohne.Count -gt 0) { $g += ((Format-Kernliste $ohne) + $(if ($ohne.Count -eq 1) { ' war' } else { ' waren' }) + ' nicht dabei.') }
+    if ($plus.Count -gt 0) { $g += ((Format-Kernliste $plus) + $(if ($plus.Count -eq 1) { ' hat' } else { ' haben' }) + ' einen Pluswert, den nimmt das BIOS auf diesem Weg nicht an.') }
+    if (@($werte | Where-Object { $_ -ne 0 }).Count -eq 0) { $g += 'Alle Werte stehen auf 0.' }
+
+    # Die drei Abschnitte der Endprüfung
+    if ($mitFehlern) {
+        $g += 'Beim Prüfen gab es Fehler.'
+    } else {
+        foreach ($a in @(@('einzeln', 'Der Einzeltest am Ende', 'Einzeln lief jeder Kern'), @('volllast', 'Die Volllastprüfung', 'Unter Volllast liefen die Kerne'), @('leerlauf', 'Die Leerlaufprüfung', 'Im Leerlauf liefen die Kerne'))) {
+            if (@($st.ohne) -contains $a[0]) { $g += ($a[1] + ' entfiel.'); continue }
+            if (@($st.aus) -contains $a[0]) { $g += ($a[1] + ' ist nicht bestanden.'); continue }
+            $ab = $null
+            if ($st.fehlerZeit) { $ab = ConvertFrom-Zeitstempel $st.fehlerZeit[$a[0]] }
+            $wenigste = -1
+            for ($i = 0; $i -lt $werte.Count; $i++) {
+                if (-not $lauf.kerne[$i].aktiv -or $lauf.kerne[$i].instabil) { continue }
+                $zeit = Get-Pruefzeit $lauf.kerne[$i] $a[0] $werte[$i] $ab
+                if ($wenigste -lt 0 -or $zeit -lt $wenigste) { $wenigste = $zeit }
+            }
+            $minuten = [int]$Script:BiosMinuten[$a[0]]
+            if ($wenigste -le 0) { $g += ($a[1] + ' fehlt.') }
+            elseif ($wenigste -lt 59 * $minuten) { $g += ($a[2] + ' nur ' + [int][Math]::Floor($wenigste / 60.0) + ' min ohne Fehler, nötig sind ' + $minuten + '.') }
+        }
+    }
+    return @{ werte = $werte; gruende = $g }
+}
+
+# Bietet dieses BIOS den Weg an? Einmal je Programmstart, nur lesend.
+function Get-BiosAngebot {
+    if ($null -ne $Script:BiosAngebot) { return $Script:BiosAngebot }
+    $a = @{ da = $false; grund = ''; hoechstens = 0 }
+    $Script:BiosAngebot = $a
+    try {
+        Add-Type -TypeDefinition $Script:BiosQuelle -Language CSharp -ReferencedAssemblies 'System.Management'
+        $a.da = [bool][BiosZugriff]::Pruefen()
+        $a.grund = [string][BiosZugriff]::Grund
+        $a.hoechstens = [int][BiosZugriff]::Hoechstens
+        $text = $a.grund
+        if ($a.da) { $text = 'Curve Optimizer bis -' + $a.hoechstens }
+        Write-Log 'info' ('Ins BIOS schreiben, Schnittstelle Fassung ' + [BiosZugriff]::Fassung + ': ' + $text)
+    } catch {
+        $a.da = $false
+        $a.grund = 'Die Schnittstelle antwortet nicht: ' + (Get-Grundmeldung $_)
+        Write-Log 'info' ('Ins BIOS schreiben: ' + $a.grund)
+    }
+    return $a
+}
+
+# Die Probe: nie schärfer als der sanfteste geprüfte Wert, mindestens 1 und höchstens 15.
+function Get-BiosProbe($werte) {
+    $hoechstens = 15
+    foreach ($w in @($werte)) { $hoechstens = [Math]::Min($hoechstens, (0 - [int]$w)) }
+    $hoechstens = [Math]::Max(1, $hoechstens)
+    return ,@(for ($i = 0; $i -lt @($werte).Count; $i++) { 0 - [int][Math]::Floor([int]$Script:BiosMuster[$i % 16] * ($hoechstens + 1) / 16.0) })
+}
+
+# letztes: was zuletzt geschrieben wurde und was danach im Prozessor stand. weg: Prozessor, Board und BIOS-Version, bei denen es ankam.
+function Read-BiosStand {
+    $Script:BiosStand = @{ letztes = $null; weg = $null }
+    $b = Read-Json $Pfade.BiosCo
+    if (-not ($b -is [hashtable])) { return }
+    if ($b.letztes -is [hashtable] -and $b.letztes.zeit -and $b.letztes.werte) { $Script:BiosStand.letztes = $b.letztes }
+    if ($b.weg -is [hashtable]) { $Script:BiosStand.weg = $b.weg }
+}
+
+function Save-BiosStand {
+    $Script:BiosVersion++
+    try { Write-Json $Pfade.BiosCo $Script:BiosStand } catch { Write-LogFehler 'warnung' ('Der Stand zum BIOS ließ sich nicht speichern: ' + $_.Exception.Message) $_ }
+}
+
+# Lief der PC seit dem Schreiben schon neu an?
+function Test-BiosNeustart($l) {
+    if ($null -eq $Script:PcStart) { $Script:PcStart = ConvertFrom-Zeitstempel (Get-BootZeit) }
+    $damals = ConvertFrom-Zeitstempel $l.boot
+    $geschrieben = ConvertFrom-Zeitstempel $l.zeit
+    if ($null -eq $Script:PcStart -or $null -eq $damals -or $null -eq $geschrieben) { return $false }
+    return ($Script:PcStart -gt $geschrieben -or [Math]::Abs(($Script:PcStart - $damals).TotalSeconds) -ge 120)
+}
+
+# Nach dem Neustart: Hatte jeder Kern den Wert, der im BIOS stehen sollte? Verglichen wird mit dem, was ZenStep nach dem Start als Erstes
+# gelesen hat, bevor ein Profil oder ein Lauf etwas ändern konnte.
+function Test-BiosUebernahme {
+    $l = $Script:BiosStand.letztes
+    if ($null -eq $l -or $l.fehler -or $l.gelesen -or $null -eq $Script:PboStart -or $null -eq $Script:PboStart.co) { return }
+    if (-not (Test-BiosNeustart $l)) { return }
+    $ist = @(@($Script:PboStart.co) | ForEach-Object { [int]$_ })
+    $passt = Test-CoGleich $ist $l.werte
+    $grenzen = @(Compare-Grenzen $Script:PboStart $l.grenzen)
+    $l.gelesen = @{ zeit = Get-Zeitstempel; werte = $ist; passt = $passt; grenzen = $grenzen }
+    $Script:BiosStand.weg = $null
+    $system = Get-Systemstand
+    if ($passt -and (Test-SystemGleich $l.system $system)) { $Script:BiosStand.weg = @{ cpu = $system.cpu; board = $system.board; bios = $system.bios; zeit = Get-Zeitstempel } }
+    Save-BiosStand
+    $probe = ([string]$l.art -eq 'probe')
+    if ($passt) {
+        $text = 'Die CO-Werte stehen im BIOS: Nach dem Neustart hatte jeder Kern genau den geschriebenen Wert.'
+        if ($probe) { $text = 'Die Probe im BIOS kam richtig an: Nach dem Neustart hatte jeder Kern genau den geschriebenen Wert.' }
+        Write-Ereignis 'ok' $text
+    } else {
+        $text = 'Die CO-Werte kamen nicht im BIOS an.'
+        if ($probe) { $text = 'Die Probe kam nicht richtig im BIOS an.' }
+        Write-Ereignis 'warnung' ($text + ' Geschrieben: ' + (Format-WertListe $l.werte) + '. Nach dem Neustart im Prozessor: ' + (Format-WertListe $ist) + '.')
+    }
+    if ($grenzen.Count -gt 0) { Write-Ereignis 'warnung' ('Nach dem Schreiben ins BIOS gelten andere PBO-Grenzen: ' + ($grenzen -join ', ') + '.') }
+}
+
+# Was die Seite „Curve Optimizer“ dazu anzeigt. stufe: ohne (dieses BIOS kann es nicht), wartet (geschrieben, der Neustart fehlt noch), offen
+# (kein fertiger Lauf), gesperrt (mit Gründen), drin (die Werte stehen schon im BIOS) oder frei. art: probe oder werte.
+function Get-BiosInfo {
+    if ($Cpu.intel -or -not $Script:NativeOk -or -not [CoZugriff]::Bereit) { return $null }
+    Test-BiosUebernahme
+    $merk = [string]$Script:LaufVersion + '|' + [string]$Script:BiosVersion
+    if ($null -ne $Script:BiosInfo -and [string]$Script:BiosInfo.merk -eq $merk) { return $Script:BiosInfo }
+    $angebot = Get-BiosAngebot
+    $l = $Script:BiosStand.letztes
+    $neu = ($null -ne $l -and (Test-BiosNeustart $l))
+    $info = @{ merk = $merk; stufe = 'ohne'; grund = [string]$angebot.grund; art = 'probe'; gruende = @(); werte = $null; probe = $null; letztes = $l; neustart = $neu }
+    if (Test-SystemGleich $Script:BiosStand.weg (Get-Systemstand)) { $info.art = 'werte' }
+    if ($angebot.da) {
+        $lauf = Test-BiosLauf
+        if ($null -eq $lauf) { $info.stufe = 'offen' }
+        else {
+            $info.gruende = @($lauf.gruende)
+            if (@(@($lauf.werte) | Where-Object { $null -ne $_ -and (0 - [int]$_) -gt [int]$angebot.hoechstens }).Count -gt 0) { $info.gruende += ('Das BIOS nimmt höchstens -' + $angebot.hoechstens + ' an.') }
+            if (@($info.gruende).Count -gt 0) { $info.stufe = 'gesperrt' }
+            else {
+                $info.stufe = 'frei'
+                $info.werte = $lauf.werte
+                $info.probe = Get-BiosProbe $lauf.werte
+                if ($null -ne $Script:PboStart -and (Test-CoGleich $Script:PboStart.co $lauf.werte)) { $info.stufe = 'drin' }
+            }
+        }
+        if ($null -ne $l -and -not $l.fehler -and -not $l.gelesen) { $info.stufe = 'wartet' }
+    }
+    $Script:BiosInfo = $info
+    return $info
+}
+
+# Schreibt die Probe oder die geprüften Werte. Geschrieben wird nur genau das, was in der Rückfrage stand, und alle Bedingungen gelten
+# hier noch einmal. Bis zum Neustart ändert sich im laufenden Windows nichts.
+function Write-BiosWerte($daten) {
+    if ($Cpu.intel) { throw 'Ins BIOS schreibt nur ZenStep mit einem AMD-Prozessor.' }
+    if ($Script:Lauf -and @('laeuft', 'pausiert') -contains [string]$Script:Lauf.status) { throw 'Es ist noch ein Lauf aktiv.' }
+    if ($Script:Bench -and $Script:Bench.status -eq 'laeuft') { throw 'Es läuft gerade ein Benchmark.' }
+    if ($Script:KompProzess) { throw 'Die Komponenten werden gerade installiert.' }
+    if ($Script:RamJob) { throw 'Es läuft gerade der RAM-Test.' }
+    if ($Script:DiagnoseJob) { throw 'Es läuft gerade die Diagnose.' }
+    if ($Script:KernJob) { throw 'Es läuft gerade die Kernmessung.' }
+    Initialize-CoZugriff
+    $Script:BiosInfo = $null
+    $info = Get-BiosInfo
+    switch ([string]$info.stufe) {
+        'ohne'     { throw ('Ins BIOS schreiben geht auf diesem PC nicht. ' + $info.grund) }
+        'wartet'   { throw 'Was zuletzt geschrieben wurde, wartet noch auf den Neustart.' }
+        'offen'    { throw 'Ins BIOS schreibt ZenStep erst nach einem bestandenen Gesamttest.' }
+        'gesperrt' { throw ('Noch nicht fürs BIOS freigegeben: ' + (@($info.gruende) -join ' ')) }
+        'drin'     { throw 'Diese Werte stehen schon im BIOS.' }
+    }
+    $art = [string]$info.art
+    $werte = @($info.werte)
+    if ($art -eq 'probe') { $werte = @($info.probe) }
+    $gefragt = @(@($daten.werte) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+    if ([string]$daten.art -ne $art -or -not (Test-CoGleich $gefragt $werte)) { throw 'Die Werte haben sich inzwischen geändert. Bitte noch einmal bestätigen.' }
+    $plaetze = @([CoZugriff]::Plaetze())
+    if ($plaetze.Count -ne $werte.Count) { throw 'Die Kerne ließen sich nicht zuordnen.' }
+
+    $grenzen = @{}
+    foreach ($g in $Script:Grenzarten) { $grenzen[$g[0]] = $Script:PboStart[$g[0]] }
+    $stand = @{ art = $art; zeit = Get-Zeitstempel; boot = Get-BootZeit; werte = $werte; vorher = $Script:PboStart.co; grenzen = $grenzen; system = (Get-Systemstand); lauf = [string]$Script:Lauf.id; fehler = ''; gelesen = $null }
+    Write-Log 'info' ('Ins BIOS schreiben (' + $art + '): ' + (Format-WertListe $werte))
+    $fertig = 0
+    $abgelehnt = ''
+    for ($i = 0; $i -lt $werte.Count -and -not $abgelehnt; $i++) {
+        $grund = 'nicht versucht'
+        for ($versuch = 0; $versuch -lt 3 -and $grund; $versuch++) {
+            if ($versuch -gt 0) { Start-Sleep -Milliseconds 200 }
+            $grund = [string][BiosZugriff]::Schreiben([int]$plaetze[$i], (0 - [int]$werte[$i]))
+            Write-Log 'info' ('BIOS, Kern ' + $i + ' auf ' + (Format-Co $werte[$i]) + ': ' + $(if ($grund) { $grund } else { 'angenommen' }) + ' (' + [BiosZugriff]::Antwort + ')')
+        }
+        if ($grund) { $abgelehnt = 'Kern ' + $i + ' (' + $grund + ')' } else { $fertig++ }
+    }
+    if ($abgelehnt -and $fertig -eq 0) { throw ('Das BIOS hat den Wert für ' + $abgelehnt + ' nicht angenommen. Geändert ist dort nichts.') }
+    if ($abgelehnt) {
+        $aus = [string][BiosZugriff]::Ausschalten()
+        Write-Log 'info' ('BIOS, Curve Optimizer aus: ' + $(if ($aus) { $aus } else { 'angenommen' }) + ' (' + [BiosZugriff]::Antwort + ')')
+        $stand.fehler = 'Das BIOS hat den Wert für ' + $abgelehnt + ' nicht angenommen. Damit nichts Halbes stehen bleibt, ist der Curve Optimizer dort jetzt ausgeschaltet.'
+        if ($aus) { $stand.fehler = 'Das BIOS hat den Wert für ' + $abgelehnt + ' nicht angenommen, und der Curve Optimizer ließ sich dort auch nicht ausschalten. Geh beim nächsten Start gleich ins BIOS und stelle ihn von Hand ein.' }
+    }
+    $Script:BiosStand.letztes = $stand
+    Save-BiosStand
+    if ($abgelehnt) {
+        Write-Ereignis 'fehler' $stand.fehler
+        throw $stand.fehler
+    }
+    if ($art -eq 'probe') { Write-Ereignis 'ok' ('Probe ins BIOS geschrieben: ' + (Format-WertListe $werte) + '. Nach dem Neustart vergleicht ZenStep, ob sie richtig ankam.') }
+    else { Write-Ereignis 'ok' ('CO-Werte ins BIOS geschrieben: ' + (Format-WertListe $werte) + '. Sie gelten ab dem nächsten Neustart.') }
 }
 
 # ============================================================== Takt der Hauptschleife
@@ -16475,11 +17860,19 @@ $Script:WachAktiv = $false
 $Script:Beenden = $false
 $Script:StartNachgefasst = $false
 $Script:Smu = $null
+$Script:KernstandGemeldet = @()
 $Script:TabelleFehlt = 0
 $Script:TabelleGemeldet = ''
 $Script:Pbo = $null
 $Script:PboStart = $null
 $Script:Rang = $null
+$Script:BiosAngebot = $null
+$Script:BiosStand = @{ letztes = $null; weg = $null }
+$Script:BiosInfo = $null
+$Script:BiosVersion = 1
+$Script:BiosStoerung = $false
+$Script:Systemstand = $null
+$Script:PcStart = $null
 $Script:ProfilDaten = $null
 $Script:AltOrdner = ''
 
@@ -16522,7 +17915,10 @@ if ($Cpu.intel) {
     if ($Script:Vor.pawnio -and $Script:Vor.intelModul) { Update-IntelStatus }
     try { Initialize-Volt } catch { Write-LogFehler 'warnung' ('Spannungen: ' + $_.Exception.Message) $_ }
     try { Update-FabricBios } catch { Write-LogFehler 'warnung' ('NGU und D2D: ' + $_.Exception.Message) $_ }
-} elseif ($Script:Vor.smu) { Update-CoCache }
+} else {
+    if ($Script:Vor.smu) { Update-CoCache }
+    Read-BiosStand
+}
 Read-Fehlschlaege
 Read-Laufbuch
 Read-Reserve

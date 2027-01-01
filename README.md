@@ -20,9 +20,17 @@ jedes Kerns, bis seine Grenze gefunden ist.
 <sub>Alle Bilder zeigen erfundene Musterdaten.</sub>
 
 - **Curve Optimizer je Kern** lesen und setzen, gültig bis zum Neustart
+- **Endprüfung in drei Abschnitten:** Erst rechnet jeder Kern einzeln, dann
+  rechnen alle zusammen, zuletzt ruhen alle und werden tausendfach kurz geweckt.
+  Der letzte Abschnitt findet Werte, die unter Last halten und auf dem Desktop
+  abstürzen.
+- **Über Nacht prüfen:** Die drei Abschnitte wiederholen sich, bis die
+  eingestellten Stunden geprüft sind.
 - **PBO-Grenzen:** PPT, TDC, EDC, Skalar und Boost-Grenze
 - **Die-Karte** mit den CCDs, dem 3D V-Cache und den bevorzugten Kernen
-- **Werte fürs BIOS:** das Ergebnis als Liste zum Übertragen
+- **Werte fürs BIOS:** das Ergebnis als Liste zum Übertragen. Nach einem
+  bestandenen Gesamttest schreibt ZenStep es auf Wunsch
+  [selbst ins BIOS](#curve-optimizer-ins-bios-schreiben)
 - **Timings:** Takt, Latenzen, Spannungen und Terminierung des Speichers auf
   einer Seite
 
@@ -174,10 +182,15 @@ Gegenprobe bestätigt ihn.
 ZenStep senkt den Wert eines Kerns in groben Schritten, bis der erste Test
 scheitert, und geht vom letzten stabilen Wert aus in feinen Schritten weiter.
 Auf die gefundene Grenze kommt ein Sicherheitsabstand. CoreStep hebt den Takt in
-Stufen zu 100 MHz, das Ergebnis ist der letzte bestandene Multiplikator. Zum
-Schluss prüfen beide ihre Ergebnisse noch einmal: ZenStep jeden Kern, während
-alle Werte gleichzeitig gelten, CoreStep zusätzlich alle Kerne zusammen unter
-Volllast. Schritte und Grenzen stellst du selbst ein.
+Stufen zu 100 MHz, das Ergebnis ist der letzte bestandene Multiplikator.
+
+Zum Schluss prüfen beide ihre Ergebnisse noch einmal, während alle Werte
+gleichzeitig gelten: erst jeden Kern einzeln, dann alle zusammen unter Volllast,
+ZenStep zuletzt auch im Leerlauf. Fällt dabei ein Kern aus, geht er einen Schritt
+zurück, und der Abschnitt beginnt von vorn. Schritte, Grenzen und die Dauer
+dieser Prüfung stellst du selbst ein.
+
+![Die Leerlaufprüfung von ZenStep: Alle Kerne ruhen und werden kurz geweckt](docs/bilder/endpruefung.webp)
 
 <table>
   <tr>
@@ -189,6 +202,38 @@ Volllast. Schritte und Grenzen stellst du selbst ein.
     <td><img src="docs/bilder/corestep-ausloten.webp" alt="Verlauf eines P-Kerns bei CoreStep"></td>
   </tr>
 </table>
+
+## Curve Optimizer ins BIOS schreiben
+
+ZenStep kann die Werte des Curve Optimizers dauerhaft ins BIOS schreiben, auf
+demselben Weg wie Ryzen Master: über die Schnittstelle `AMD_ACPI`, die das BIOS
+für Windows bereitstellt. Aus dem BIOS gelten sie schon, bevor Windows startet.
+Ein zu tiefer Wert könnte den Start verhindern. Deshalb geht es nur, wenn der
+letzte Lauf ein bestandener Gesamttest war:
+
+- Alle Kerne mit einem Wert waren dabei, und keiner blieb instabil.
+- Jeder Kern lief einzeln mindestens 5 Minuten ohne Fehler, danach alle
+  zusammen 30 Minuten unter Volllast und 30 Minuten im Leerlauf. Nach einem
+  Fehler beginnt die Zeit in diesem Abschnitt von vorn, beim *Prüfen* darf es gar
+  keinen geben.
+- BIOS-Version und PBO-Grenzen sind noch dieselben wie im Test, denn nach dem
+  Neustart gelten die Grenzen aus dem BIOS.
+- WHEA-Meldungen zählten im Lauf als Fehler.
+
+Beim ersten Mal schreibt ZenStep nur eine Probe: kleine, unterschiedliche Werte
+bis höchstens −15 und nicht tiefer als der sanfteste geprüfte. Steht der auf 0,
+gehen sie bis −1. Nach dem Neustart vergleicht ZenStep, ob jeder Kern genau
+seinen Wert bekommen hat. Erst dann lassen sich die richtigen Werte schreiben.
+Nach einem BIOS-Update ist wieder eine Probe fällig.
+
+Vor jedem Schreiben zeigt ZenStep die Werte und fragt nach. Andere
+BIOS-Einstellungen fasst es nicht an. Sichere vorher trotzdem dein BIOS-Profil:
+Startet der PC nicht mehr, hilft nur ein CMOS-Reset, und der setzt alles zurück.
+Zurücknehmen lassen sich die Werte im BIOS, im Menü des Curve Optimizers.
+Nicht jedes Board bietet diesen Weg an, dann sagt ZenStep das.
+
+Stand 0.60.1: Geprüft ist dieser Weg mit einem nachgestellten BIOS, auf echter
+Hardware lief er noch nicht.
 
 ## Fernanzeige
 
@@ -266,8 +311,9 @@ Wer die Grenze eines Prozessors sucht, bringt den Rechner absichtlich zum
 Fehler. Abstürze gehören dazu, und ein instabiler Rechner kann Dateien
 beschädigen. Speichere deine Arbeit vorher und halte eine Datensicherung bereit.
 Gesetzte Werte gelten bis zum nächsten Neustart, solange du kein Profil bei der
-Anmeldung setzen lässt. Was dauerhaft gelten soll, trägst du selbst ins BIOS
-ein. Eine Gewähr gibt es nicht.
+Anmeldung setzen lässt. Was dauerhaft gelten soll, trägst du ins BIOS ein. Nur
+den Curve Optimizer schreibt ZenStep dort selbst hinein, und nur auf deinen
+Klick. Eine Gewähr gibt es nicht.
 
 ZenStep und CoreStep sind ein privates Projekt und stehen in keiner Verbindung
 zu AMD oder Intel. Ryzen und Core sind Marken ihrer Inhaber.
@@ -292,11 +338,18 @@ Im Repository liegen:
   und Quelltext stehen in [`werkzeuge/gcc/LIZENZ.txt`](werkzeuge/gcc/LIZENZ.txt).
 - die Schriften Archivo und JetBrains Mono (SIL Open Font License 1.1)
 
-Code-Test, RAM-Test, Speichermessung, Diagnose und Kernmessung im Ordner
-`werkzeuge` sind aus den Quelltexten im Ordner `quelle` gebaut. Wie sich Intels
+Code-Test, Leerlauf-Test, RAM-Test, Speichermessung, Diagnose und Kernmessung im
+Ordner `werkzeuge` sind aus den Quelltexten im Ordner `quelle` gebaut. Wie sich Intels
 CrashLog lesen lässt, steht in den Tabellen von
 [intel/crashlog](https://github.com/intel/crashlog) (MIT, der Wortlaut liegt in
 `werkzeuge/CrashLog-Lizenz.txt`).
+
+Welcher Wert wo in der Leistungstabelle der AMD-Prozessoren steht, ist aus
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+[BlackSharp.Hardware](https://github.com/Blacktempel/BlackSharp.Hardware) und
+[ryzen_monitor](https://github.com/hattedsquirrel/ryzen_monitor) bekannt. Die
+Schnittstelle `AMD_ACPI` beschreibt AMD in den Unterlagen zu seinem
+Linux-Treiber AOD.
 
 ## Lizenz
 
