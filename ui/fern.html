@@ -244,20 +244,22 @@ function setze(sel, text) { const el = $(sel); if (el && el.textContent !== text
 
 function phaseText(l) {
   if (l.status === 'fertig') return 'abgeschlossen';
-  if (l.phase === 'volllast') return 'Volllastprüfung' + (l.durchgang > 1 ? ', Durchgang ' + l.durchgang : '') + (l.abschnitt ? ', ' + l.abschnitt : '');
+  const runde = l.runde > 1 ? 'Runde ' + l.runde + ', ' : '';
+  if (l.phase === 'volllast' || l.phase === 'leerlauf') return runde + (l.phase === 'leerlauf' ? 'Leerlaufprüfung' : 'Volllastprüfung') + (l.durchgang > 1 ? ', Durchgang ' + l.durchgang : '') + (l.abschnitt ? ', ' + l.abschnitt : '');
   const block = l.blockName ? ' der ' + l.blockName : '';
   if (l.modus === 'ausloten') {
     if (l.phase === 'suche') return 'Suche' + block;
-    return 'Endprüfung' + block + (l.zyklen > 0 ? ', Zyklus ' + l.zyklus + ' von ' + l.zyklen : '');
+    return runde + 'Endprüfung' + block + (l.zyklen > 0 ? ', Zyklus ' + l.zyklus + ' von ' + l.zyklen : '');
   }
-  if (l.modus === 'absichern') return 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ', ' + l.fehlerfreieZyklen + ' von ' + l.zyklen + ' fehlerfrei' : '');
-  return 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ' von ' + l.zyklen : ', ohne Ende');
+  if (l.modus === 'absichern') return runde + 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ', ' + l.fehlerfreieZyklen + ' von ' + l.zyklen + ' fehlerfrei' : '');
+  return runde + 'Zyklus ' + l.zyklus + (l.zyklen > 0 ? ' von ' + l.zyklen : ', ohne Ende');
 }
 
 function ringText(l) {
   if (!l) return 'Kein Lauf aktiv';
   if (l.status === 'fertig') return 'abgeschlossen';
   if (l.phase === 'volllast') return 'alle Kerne gleichzeitig';
+  if (l.phase === 'leerlauf') return 'alle Kerne im Leerlauf';
   if (l.modus === 'ausloten' && l.phase === 'suche') return l.fertig + ' von ' + l.aktiv + ' fertig';
   if (l.modus === 'ausloten') return 'Endprüfung';
   if (l.modus === 'absichern') return l.fehlerfreieZyklen + ' von ' + Math.max(1, l.zyklen) + ' Zyklen fehlerfrei';
@@ -344,8 +346,8 @@ function zeichneJetzt(d) {
   if (t) {
     setze('#jetztEinheit', t.einheit);
     setze('#jetztWert', t.anzeige && t.anzeige !== '–' ? t.anzeige : '');
-    const programm = t.programm === 'prime95' ? 'Prime95' : t.programm === 'codetest' ? 'Code-Test' : 'y-cruncher';
-    setze('#jetztWie', programm + (t.name ? (t.programm === 'prime95' ? ', FFT ' : t.programm === 'codetest' ? ', Abschnitt ' : ', Test ') + t.name : '') + ', ' + dauer(Z.testSek(t)) + (t.dauer ? ' von ' + dauer(t.dauer) : ''));
+    const programm = t.programm === 'prime95' ? 'Prime95' : t.programm === 'codetest' ? 'Code-Test' : t.programm === 'leerlauftest' ? 'Leerlauf-Test' : 'y-cruncher';
+    setze('#jetztWie', programm + (t.name ? (t.programm === 'prime95' ? ', FFT ' : t.programm === 'codetest' ? ', Abschnitt ' : t.programm === 'leerlauftest' ? ', Muster ' : ', Test ') + t.name : '') + ', ' + dauer(Z.testSek(t)) + (t.dauer ? ' von ' + dauer(t.dauer) : ''));
   } else {
     setze('#jetztEinheit', l ? (STATUS[l.status] ? 'Lauf ' + STATUS[l.status][0] : '–') : 'Kein Lauf');
     setze('#jetztWert', '');

@@ -50,7 +50,7 @@ main{flex:1 1 auto;width:100%;max-width:2560px;margin:0 auto;padding:4px var(--r
 .k-mitte{min-width:0;display:flex;flex-direction:column;gap:10px}
 .k-mitte.reihe,.k-mitte.eingabe{flex-direction:row}
 .k-mitte.stand{width:540px;max-width:100%;gap:7px}
-.k-mitte.b-bios{max-width:560px;gap:8px}
+.k-mitte.b-bios{max-width:560px;gap:8px}.amd .k-mitte.b-bios{max-width:690px}
 .k-mitte.b-module{width:440px;max-width:100%}.b-module td{white-space:nowrap}
 .k-tasten{align-items:center}
 /* Lauf */
@@ -187,9 +187,9 @@ main{flex:1 1 auto;width:100%;max-width:2560px;margin:0 auto;padding:4px var(--r
 .platz{flex:1 1 0}
 .cpu{flex:0 1 auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;font-size:var(--t1)}
 .cpu small{font-size:var(--t2);color:var(--leise);text-align:right}
-.aus{flex:none;display:grid;place-items:center;width:var(--nav);height:var(--nav);padding:0;border:0;border-radius:var(--r);background:var(--flaeche);color:var(--text)}
-.aus svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-.aus:hover{background:var(--fehler);color:var(--auffehler)}
+.ausknopf{flex:none;display:grid;place-items:center;width:var(--nav);height:var(--nav);padding:0;border:0;border-radius:var(--r);background:var(--flaeche);color:var(--text)}
+.ausknopf svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.ausknopf:hover{background:var(--fehler);color:var(--auffehler)}
 /* Bausteine */
 .knopf{min-height:var(--hoch);padding:0 12px;border:0;border-radius:var(--r);background:var(--flaeche);color:var(--text);font-weight:600;white-space:nowrap}
 .knopf.gross{min-height:var(--hochg);padding:0 16px;font-weight:680}
@@ -465,14 +465,14 @@ dialog .knopf.haupt{background:var(--taste)}
 .intel>.t-a{grid-area:1/1/3/2}.intel>.t-c{grid-area:1/2}.intel>.t-b{grid-area:2/2}.intel>.t-e{grid-area:1/3/3/4}.intel>.t-f{grid-area:1/4/3/5}
 }
 /* Schmal: Name und Prozessor oben, das Menü darunter */
-@container app (max-width:1165px){.mitmega{position:static}.mega{top:auto;left:auto;right:var(--rand);margin-top:calc(var(--nav) + 6px)}.marke,.cpu,.aus{order:-2}.cpu{margin-left:auto}.platz{order:-1;flex:0 0 100%;margin-top:-4px}.kopfleiste nav+.platz+nav b{display:inline}.kopfleiste nav:first-of-type{flex:1 1 0}.kopfleiste nav+.platz+nav{align-self:flex-start}}
-@container app (max-width:1260px){.fuenf .mitmega{position:static}.fuenf .mega{top:auto;left:auto;right:var(--rand);margin-top:calc(var(--nav) + 6px)}.fuenf :is(.marke,.cpu,.aus){order:-2}.fuenf .cpu{margin-left:auto}.fuenf .platz{order:-1;flex:0 0 100%;margin-top:-4px}.fuenf nav+.platz+nav b{display:inline}.fuenf nav:first-of-type{flex:1 1 0}.fuenf nav+.platz+nav{align-self:flex-start}}
+@container app (max-width:1165px){.mitmega{position:static}.mega{top:auto;left:auto;right:var(--rand);margin-top:calc(var(--nav) + 6px)}.marke,.cpu,.ausknopf{order:-2}.cpu{margin-left:auto}.platz{order:-1;flex:0 0 100%;margin-top:-4px}.kopfleiste nav+.platz+nav b{display:inline}.kopfleiste nav:first-of-type{flex:1 1 0}.kopfleiste nav+.platz+nav{align-self:flex-start}}
+@container app (max-width:1260px){.fuenf .mitmega{position:static}.fuenf .mega{top:auto;left:auto;right:var(--rand);margin-top:calc(var(--nav) + 6px)}.fuenf :is(.marke,.cpu,.ausknopf){order:-2}.fuenf .cpu{margin-left:auto}.fuenf .platz{order:-1;flex:0 0 100%;margin-top:-4px}.fuenf nav+.platz+nav b{display:inline}.fuenf nav:first-of-type{flex:1 1 0}.fuenf nav+.platz+nav{align-self:flex-start}}
 @container app (min-width:761px) and (max-width:1260px){.kopfleiste nav+.platz+nav b{display:none}}
 @container app (min-width:761px) and (max-width:1100px){.k-teile{flex-wrap:wrap}.k-teile span{flex:1 1 40%;height:19px}}
 @container app (max-width:760px){.kopfleiste .mega{left:var(--rand);width:auto;grid-template-columns:minmax(0,1fr)}.mega::before{display:none}
 .kopfleiste nav:first-of-type{flex:1 1 100%}.faecher>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2px 6px}.faecher h2{grid-column:1/-1}.faecher button{height:100%}
 .karte{min-width:0}.kz{grid-template-columns:repeat(var(--n),minmax(0,1fr)) 26px 34px;gap:5px 3px}.kz>:first-child{grid-column:1/-1}.kz .paar{gap:1px}.kz .paar i{transform:none;height:18px;border-radius:1px}.kz .paar i em{transform:none;font-size:10px;font-stretch:75%}.kkern{padding:3px 0 5px;border-radius:5px;font-size:11px}.kkern small{font-size:10px;font-stretch:75%}.kz .r{font-size:11px;font-stretch:80%}.kteil>span{flex-direction:row;flex-wrap:wrap;gap:0 8px;align-items:baseline}.fussz b{font-size:11px}}
-@container app (max-width:760px){.lauf-stand>.enden{flex-wrap:wrap;gap:0 12px}.messend .tests>span:not(.jetzt)>span:last-child{visibility:hidden}.messend .tests>span>span:last-child{width:0;white-space:nowrap}.messend .tests>.jetzt:nth-last-child(-n+3)>span:last-child{align-self:flex-end;direction:rtl}}
+@container app (max-width:760px){.lauf-stand{grid-template-columns:minmax(0,1fr) fit-content(58%)}.lauf-stand>.enden>:last-child{white-space:normal}.lauf-stand>.enden{flex-wrap:wrap;gap:0 12px}.messend .tests>span:not(.jetzt)>span:last-child{visibility:hidden}.messend .tests>span>span:last-child{width:0;white-space:nowrap}.messend .tests>.jetzt:nth-last-child(-n+3)>span:last-child{align-self:flex-end;direction:rtl}}
 /* Hat eine Zeile der Prüfliste ein Wort und einen Knopf, rückt der Knopf auf schmalen Schirmen unter den Text */
 @container app (max-width:760px){.pruefliste li:has(>.knopf){flex-wrap:wrap;row-gap:6px}.pruefliste li:has(>.knopf)>div{flex-basis:55%}.pruefliste li>.knopf{margin-left:19px}}
 @media (max-width:760px){.knopf{max-width:100%;white-space:normal}
@@ -657,7 +657,7 @@ try { if (localStorage.getItem('pruefstand.farbe') === 'silber') document.docume
 <span class="platz"></span>
 <nav aria-label="Einrichten"><sc-for list="{{ rest }}" as="m"><a href="{{ m.ziel }}" onClick="{{ m.geh }}" aria-current="{{ m.an }}" aria-label="{{ m.ansage }}" title="{{ m.titel }}" class="punkt {{ m.art }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ m.symbol }}"></path><path d="{{ m.fein }}" stroke-dasharray="1.5 3"></path></svg><b>{{ m.name }}</b><sc-if value="{{ m.beta }}"><small class="beta">Beta</small></sc-if><sc-if value="{{ m.hat }}"><small class="{{ m.schlecht }}">{{ m.stand }}</small></sc-if></a></sc-for></nav>
 <span class="cpu" title="{{ cpuTitel }}"><b>{{ cpu }}</b><small>{{ umfang }}</small></span>
-<sc-if value="{{ laeuftNoch }}"><button type="button" class="aus" aria-label="{{ marke }} beenden" title="{{ marke }} beenden" onClick="{{ beenden }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2v8.3M7.2 6.4a7.8 7.8 0 1 0 9.6 0"></path></svg></button></sc-if>
+<sc-if value="{{ laeuftNoch }}"><button type="button" class="ausknopf" aria-label="{{ marke }} beenden" title="{{ marke }} beenden" onClick="{{ beenden }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2v8.3M7.2 6.4a7.8 7.8 0 1 0 9.6 0"></path></svg></button></sc-if>
 </header>
 </template>
 <template id="v-fuss">
@@ -677,7 +677,8 @@ try { if (localStorage.getItem('pruefstand.farbe') === 'silber') document.docume
 <sc-if value="{{ frei }}"><div class="k-mitte lauf-neu"><sc-if value="{{ neuTitel }}"><h2 class="h2">Neuer Lauf</h2></sc-if>
 <div role="group" aria-label="Modus" class="modi"><sc-for list="{{ modi }}" as="m"><button type="button" onClick="{{ m.waehle }}" aria-pressed="{{ m.an }}" style="box-shadow: {{ m.ring }}"><strong>{{ m.name }}</strong><span class="leise">{{ m.text }}</span></button></sc-for></div>
 <div class="startzeile"><div class="reihe" style="gap: 8px 12px"><button type="button" disabled="{{ fehlt }}" onClick="{{ starten }}" class="knopf gross {{ startArt }}" style="padding: 0 22px">{{ startText }}</button>
-<label class="leise" style="display: flex; align-items: center; gap: 9px">mit<select class="feld" value="{{ programm }}" onChange="{{ programmWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="ycruncher">y-cruncher</option><option value="prime95" disabled="{{ ohnePrime }}">Prime95</option><option value="codetest">Code-Test</option></select></label></div>
+<label class="leise" style="display: flex; align-items: center; gap: 9px">mit<select class="feld" value="{{ programm }}" onChange="{{ programmWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="ycruncher">y-cruncher</option><option value="prime95" disabled="{{ ohnePrime }}">Prime95</option><option value="codetest">Code-Test</option></select></label>
+<sc-if value="{{ hatDauer }}"><label class="leise" style="display: flex; align-items: center; gap: 9px">{{ dauerName }}<select class="feld" value="{{ dauer }}" onChange="{{ dauerWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="einmal">{{ dauerEinmal }}</option><option value="nacht">{{ dauerNacht }}</option></select></label></sc-if></div>
 <div class="fakten"><sc-if value="{{ fehlt }}"><span class="ganz"><strong class="rot">{{ sperre }}</strong><sc-if value="{{ zeigEinr }}"> <button type="button" onClick="{{ zuEinr }}" class="verweis">Zur Einrichtung</button></sc-if></span></sc-if><span class="leise">{{ fakten }}</span> <button type="button" onClick="{{ zuEinst }}" class="verweis">Einstellungen ändern</button></div></div></div></sc-if>
 <sc-if value="{{ hatDiagnose }}"><div class="k-hinweis"><span><strong>Diagnose:</strong> {{ diagnose }}</span><button type="button" class="knopf" onClick="{{ zurDiagnose }}">Woran liegt es?</button></div></sc-if>
 </section><section class="b-kerne" aria-label="Kerne"><div class="enden"><h2 class="h2">{{ kopf }}</h2></div>
@@ -713,7 +714,8 @@ try { if (localStorage.getItem('pruefstand.farbe') === 'silber') document.docume
 <sc-if value="{{ frei }}"><div class="k-mitte lauf-neu"><sc-if value="{{ neuTitel }}"><h2 class="h2">Neuer Lauf</h2></sc-if>
 <div role="group" aria-label="Modus" class="modi"><sc-for list="{{ modi }}" as="m"><button type="button" onClick="{{ m.waehle }}" aria-pressed="{{ m.an }}" style="box-shadow: {{ m.ring }}"><strong>{{ m.name }}</strong><span class="leise">{{ m.text }}</span></button></sc-for></div>
 <div class="startzeile"><div class="reihe" style="gap: 8px 12px"><button type="button" disabled="{{ fehlt }}" onClick="{{ starten }}" class="knopf gross {{ startArt }}" style="padding: 0 22px">{{ startText }}</button>
-<label class="leise" style="display: flex; align-items: center; gap: 9px">mit<select class="feld" value="{{ programm }}" onChange="{{ programmWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="ycruncher">y-cruncher</option><option value="prime95" disabled="{{ ohnePrime }}">Prime95</option><option value="codetest">Code-Test</option></select></label></div>
+<label class="leise" style="display: flex; align-items: center; gap: 9px">mit<select class="feld" value="{{ programm }}" onChange="{{ programmWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="ycruncher">y-cruncher</option><option value="prime95" disabled="{{ ohnePrime }}">Prime95</option><option value="codetest">Code-Test</option></select></label>
+<sc-if value="{{ hatDauer }}"><label class="leise" style="display: flex; align-items: center; gap: 9px">{{ dauerName }}<select class="feld" value="{{ dauer }}" onChange="{{ dauerWaehlen }}" style="height: var(--hochg); font-weight: 600"><option value="einmal">{{ dauerEinmal }}</option><option value="nacht">{{ dauerNacht }}</option></select></label></sc-if></div>
 <div class="fakten"><sc-if value="{{ fehlt }}"><span class="ganz"><strong class="rot">{{ sperre }}</strong><sc-if value="{{ zeigEinr }}"> <button type="button" onClick="{{ zuEinr }}" class="verweis">Zur Einrichtung</button></sc-if></span></sc-if><span class="leise">{{ fakten }}</span> <button type="button" onClick="{{ zuEinst }}" class="verweis">Einstellungen ändern</button></div></div></div></sc-if>
 <sc-if value="{{ hatDiagnose }}"><div class="k-hinweis"><span><strong>Diagnose:</strong> {{ diagnose }}</span><button type="button" class="knopf" onClick="{{ zurDiagnose }}">Woran liegt es?</button></div></sc-if>
 </section><section class="b-kerne" aria-label="Kerne"><div class="enden"><h2 class="h2">{{ kopf }}</h2><span class="leise klein">Bei den E-Kernen wird jeder Kern einzeln geprüft, der Takt gilt für die ganze Gruppe.</span></div>
@@ -743,7 +745,7 @@ try { if (localStorage.getItem('pruefstand.farbe') === 'silber') document.docume
 <div class="seite s-werte amd"><section class="kasten b-kopf" aria-label="Stand"><div class="k-kopf"><h1 class="h1">{{ satz }}</h1><p class="satz">{{ erklaerung }}</p></div>
 <div class="k-tasten knoepfe"><span class="leise">{{ warum }}</span><button type="button" class="knopf gross {{ setzArt }}" disabled="{{ setzZu }}" onClick="{{ setzen }}">Werte setzen</button></div>
 <div class="k-mitte b-bios" role="group" aria-label="Werte fürs BIOS"><p class="notiz"><strong class="h3" style="color: var(--text); margin-right: 8px">Werte fürs BIOS</strong> {{ quelle }}</p><sc-for list="{{ warnungen }}" as="w"><strong class="{{ w.ton }}">{{ w.t }}</strong></sc-for>
-<sc-if value="{{ hatLauf }}"><div class="knoepfe"><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ liste }}">Als Liste kopieren</button><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ zeilen }}">Je Kern eine Zeile</button><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ uebernehmen }}">In die Felder übernehmen</button></div></sc-if></div></section><section class="b-werte" aria-label="Wert je Kern"><div class="reihe" style="gap: 6px 12px"><h2 class="h2">{{ reihentitel }}</h2><span class="leise">{{ gelesen }}</span><button type="button" class="knopf" disabled="{{ lesenZu2 }}" onClick="{{ lesen }}">Neu auslesen</button><span class="platz"></span>
+<sc-if value="{{ hatLauf }}"><div class="knoepfe"><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ liste }}">Als Liste kopieren</button><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ zeilen }}">Je Kern eine Zeile</button><button type="button" class="knopf" disabled="{{ offen }}" onClick="{{ uebernehmen }}">In die Felder übernehmen</button><sc-if value="{{ mitSchreiben }}"><button type="button" class="knopf {{ schreibArt }}" disabled="{{ schreibZu }}" onClick="{{ schreiben }}">{{ schreibText }}</button></sc-if></div></sc-if><sc-if value="{{ hatBios }}"><p class="notiz {{ biosTon }}">{{ biosNotiz }}</p></sc-if></div></section><section class="b-werte" aria-label="Wert je Kern"><div class="reihe" style="gap: 6px 12px"><h2 class="h2">{{ reihentitel }}</h2><span class="leise">{{ gelesen }}</span><button type="button" class="knopf" disabled="{{ lesenZu2 }}" onClick="{{ lesen }}">Neu auslesen</button><span class="platz"></span>
 <span class="reihe" style="gap: 8px"><label class="leise" style="display: flex; align-items: center; gap: 8px">Alle um<input class="feld" type="text" inputmode="numeric" disabled="{{ fest }}" value="{{ schritt }}" onChange="{{ schrittTippen }}" style="width: 50px; padding: 0; text-align: center; font-weight: 700"></label><button type="button" class="knopf" disabled="{{ fest }}" onClick="{{ alleAendern }}">ändern</button></span>
 <button type="button" class="knopf" disabled="{{ fest }}" onClick="{{ alleNull }}">Alle auf 0</button></div>
 <div class="gruppen"><sc-for list="{{ gruppen }}" as="c"><div class="gruppe" style="flex: 1 1 300px"><div class="spalten">
@@ -1272,7 +1274,8 @@ const App = {
     return Z.s && Z.s.komp && Z.s.komp.status === 'laeuft' && ohne !== 'einr' ? 'Die Komponenten werden gerade installiert.' : '';
   },
   meldung(text, fehler) { clearTimeout(this.uhr); this.nachricht = { text, fehler: !!fehler }; this.uhr = setTimeout(() => { this.nachricht = null; this.zeichne(); }, fehler ? 7000 : 3500); this.zeichne(); },
-  frage(titel, text, knoepfe) { this.dialog = { titel, text, knoepfe }; this.zeichne(); },
+  /* vorsicht: Der Cursor steht auf „Abbrechen“, damit die Eingabetaste nichts auslöst */
+  frage(titel, text, knoepfe, vorsicht) { this.dialog = { titel, text, knoepfe, vorsicht: !!vorsicht }; this.zeichne(); },
   sicher(text, ja, tun, nein = 'Abbrechen') { this.frage(text, '', [[ja, 'haupt', tun], [nein, '', null]]); },
   /* Ausschalter oben rechts und Knopf unter „Einrichtung“: Der Lauf auf dem Prüfstand geht nach dem nächsten Start weiter, alles andere endet */
   beenden() {
@@ -1295,7 +1298,7 @@ const App = {
     else Vorlage.zeige(inhalt, this.jetzt.vorlage, this.jetzt.renderVals());
     Vorlage.zeige(document.getElementById('fuss'), 'fuss', this.fuss());
     const d = document.querySelector('#fuss dialog');
-    if (d && !d.open) { d.showModal(); const h = d.querySelector('.haupt'); if (h) h.focus(); }
+    if (d && !d.open) { d.showModal(); const h = d.querySelector(this.dialog.vorsicht ? '.knopf:not(.haupt)' : '.haupt'); if (h) h.focus(); }
   },
   kopf() {
     const s = Z.s, c = s ? s.cpu : START, da = !!this.seiten;
@@ -1363,7 +1366,7 @@ class LaufSeite extends Seite {
     if (x && m === 'absichern') r.push('Senken um ' + stufen(a.feinSchritt) + ' je Fehler, bis ' + stufen(a.obereGrenze) + ' unter Werk');
     if (!x && m === 'ausloten') r.push('Schritte ' + a.grobSchritt + ' und ' + a.feinSchritt + ', Untergrenze ' + plus(a.untereGrenze) + ', Abstand +' + a.sicherheitsabstand);
     if (!x && m === 'absichern') r.push('Anheben um ' + a.feinSchritt + ' je Fehler, Obergrenze ' + plus(a.obereGrenze));
-    if (m === 'pruefen') r.push(e.pruefen.zyklen > 0 ? e.pruefen.zyklen + (+e.pruefen.zyklen === 1 ? ' Zyklus' : ' Zyklen') : 'Zyklen ohne Ende');
+    if (m === 'pruefen') r.push(e.pruefen.zyklen > 0 || this.nacht ? (e.pruefen.zyklen || 1) + (+e.pruefen.zyklen > 1 ? ' Zyklen' : ' Zyklus') + (this.nacht ? ' je Runde' : '') : 'Zyklen ohne Ende');
     const sch = s.schaetzung, flags = s.uebertaktet;
     if (sch) {
       let kerne = sch.kerne, wort = '';
@@ -1374,6 +1377,15 @@ class LaufSeite extends Seite {
       }
       r.push('Je Test ' + dauer(sch.proTest) + ', ein Durchgang über ' + kerne + wort + (kerne === 1 ? (wort ? 'n Kern ' : ' Kern ') : ' Kerne ') + dauer(sch.proTest * kerne));
     }
+    return x ? r : r.concat(this.endplan(m));
+  }
+  /* AMD: Was nach den Einzeltests folgt, und wie lange die Endprüfung über Nacht läuft */
+  get nacht() { return !istIntel() && (Z.einst.endpruefung || {}).dauer === 'nacht'; }
+  endplan(m) {
+    const e = Z.einst, p = e.endpruefung || {}, ct = e.programm === 'codetest', voll = ct ? e.codetest.volllastMinuten || 0 : (e.automatik.volllastMinuten || 0) + (e.automatik.vt3Minuten || 0), teile = [voll > 0 && voll + ' min Volllast', p.leerlaufMinuten > 0 && p.leerlaufMinuten + ' min Leerlauf'].filter(Boolean), r = [];
+    if (m === 'pruefen' && !(e.pruefen.zyklen > 0) && !this.nacht) return teile.length ? ['Volllast und Leerlauf kommen dabei nicht an die Reihe'] : [];
+    if (teile.length) r.push((this.nacht ? 'Am Ende jeder Runde ' : 'Zum Schluss ') + teile.join(' und '));
+    if (this.nacht) r.push((m === 'pruefen' ? 'Das wiederholt sich' : 'Die Endprüfung wiederholt sich') + ', bis ' + p.stunden + ' Stunden geprüft sind', e.fortsetzen && e.fortsetzen.aktiv ? 'Nach einem Absturz geht es weiter, sobald du dich bei Windows anmeldest' : 'Nach einem Absturz geht es nicht von selbst weiter');
     return r;
   }
   /* Was dem gewählten Modus noch fehlt: [Text, liegt es an der Einrichtung?] */
@@ -1392,7 +1404,11 @@ class LaufSeite extends Seite {
     }
     return [App.belegt('pruefstand'), false];
   }
-  async programm(p) { const alt = Z.einst.programm; Z.einst = { ...Z.einst, programm: p }; App.hol('einst').nachfuehren('programm', p); App.zeichne(); const r = await aktion('/api/einstellungen', { einstellungen: { programm: p } }); if (!r) { Z.einst = { ...Z.einst, programm: alt }; App.hol('einst').nachfuehren('programm', alt); App.zeichne(); } }
+  /* Eine Einstellung gleich hier wählen: sofort zeigen und speichern, bei einem Fehler zurück */
+  async stelle(pfad, wert) {
+    const mit = (w) => { const e = JSON.parse(JSON.stringify(Z.einst)); setzePfad(e, pfad, w); Z.einst = e; App.hol('einst').nachfuehren(pfad); App.zeichne(); }, alt = holePfad(Z.einst, pfad), teil = {};
+    setzePfad(teil, pfad, wert); mit(wert); if (!(await aktion('/api/einstellungen', { einstellungen: teil }))) mit(alt);
+  }
 
   /* ---- Tasten ---- */
   get warnung() { return 'Der Lauf verändert ' + (istIntel() ? 'den Takt je Kern' : 'die Curve-Optimizer-Werte') + '. Instabile Werte können den Rechner abstürzen lassen. Offene Arbeit vorher speichern.'; }
@@ -1400,7 +1416,7 @@ class LaufSeite extends Seite {
   bisher() {
     const L = this.L, x = istIntel();
     return 'Das Ausloten vom ' + tagzeit(L.gestartet) + ' wurde abgebrochen. Bisher ' + (L.tests || 0) + (L.tests === 1 ? ' Test' : ' Tests') + ', ' + (L.phase === 'suche' ? 'fertig sind ' + L.fertigeKerne + ' von ' + L.aktiveKerne + (x ? ' Einheiten' : ' Kernen') + (L.blockName ? ' (gerade dran: ' + L.blockName + ')' : '') + '.'
-      : L.phase === 'volllast' ? 'es lief gerade die Volllastprüfung mit allen Kernen.' : 'es lief gerade die Endprüfung' + (L.blockName ? ' der ' + L.blockName : '') + '.') + ' Weitermachen nutzt die Einstellungen von damals.';
+      : L.phase === 'volllast' ? 'es lief gerade die Volllastprüfung mit allen Kernen.' : L.phase === 'leerlauf' ? 'es lief gerade die Leerlaufprüfung mit allen Kernen.' : 'es lief gerade die Endprüfung' + (L.blockName ? ' der ' + L.blockName : '') + '.') + ' Weitermachen nutzt die Einstellungen von damals.';
   }
   weiter(mitNeu) { const los = () => aktion('/api/lauf/weiter', {}, 'Ausloten fortgesetzt.'); App.frage('Ausloten fortsetzen?', this.bisher() + '\n\n' + this.warnung, [['Weitermachen', 'haupt', los]].concat(mitNeu ? [['Neu beginnen', '', () => this.los('ausloten')]] : [], [['Abbrechen', '', null]])); }
   los(m) { return aktion('/api/lauf/start', m === 'volllast' ? { modus: 'pruefen', nurVolllast: true } : { modus: m }, 'Lauf gestartet.'); }
@@ -1422,8 +1438,12 @@ class LaufSeite extends Seite {
   testteil() {
     const L = this.L, J = Z.s.job, D = this.D, e = (D && D.einstellungen) || Z.einst, leer = (namen) => namen.map((n) => ({ name: n, breite: '0%', balken: 'transparent', farbe: 'var(--leise)', dicke: '500' }));
     const yc = (e.ycruncher && e.ycruncher.tests) || [];
-    if (!J) return { tests: leer(L.programm === 'ycruncher' ? yc : ['']), testText: L.status === 'pausiert' ? 'Kein Test läuft' : 'Wird vorbereitet', zeitText: '' };
+    if (!J) return { tests: leer(L.programm === 'ycruncher' && L.phase !== 'leerlauf' ? yc : ['']), testText: L.status === 'pausiert' ? 'Kein Test läuft' : 'Wird vorbereitet', zeitText: '' };
     const zeit = minsek(J.sekunden) + ' von ' + minsek(J.dauer), wechsel = J.lastwechsel != null ? ', ' + J.lastwechsel + ' Lastwechsel' : '', teil = (n, breite, balken, dran) => ({ name: n, breite, balken, farbe: dran ? 'var(--text)' : 'var(--leise)', dicke: dran ? '750' : '500' }), ganz = (Math.min(1, J.sekunden / Math.max(1, J.dauer)) * 100).toFixed(1) + '%';
+    if (J.programm === 'leerlauftest') {
+      const l = J.leerlauf || {};
+      return { tests: [teil('', ganz, '#8D3CF7', true)], testText: ['Muster ' + (J.test || 'Start'), l.aufwachen > 0 && tausend(l.aufwachen) + '-mal geweckt', l.last > 0 && zahl(l.last / 10) + ' % Last je Kern', l.schlaf != null && l.schlaf + ' % Tiefschlaf', l.taktHoch > 0 && zahl(l.taktTief / 1000) + ' bis ' + zahl(l.taktHoch / 1000) + ' GHz'].filter(Boolean).join(', '), zeitText: zeit };
+    }
     if (J.programm === 'codetest') return { tests: [teil('', ganz, '#8D3CF7', true)], testText: 'Abschnitt ' + (J.test || 'Start') + ', ' + tausend(J.runden || 0) + ' Runden' + (J.kompilate ? ', ' + J.kompilate + ' Kompilate' : '') + wechsel, zeitText: zeit };
     if (J.programm === 'prime95') return { tests: [teil('', ganz, '#8D3CF7', true)], testText: 'FFT ' + (J.test || '…') + (J.bestanden ? ', ' + J.bestanden + ' FFT-Größen bestanden' : '') + wechsel, zeitText: zeit };
     /* VT3 mit großem Speicher: ein Abschnitt je Block. Unter fertigen Blöcken steht der Verbrauch; wer deutlich unter dem stärksten liegt, zählt nicht. */
@@ -1446,11 +1466,12 @@ class LaufSeite extends Seite {
     if (L.status === 'pausiert') return [name + ' ist pausiert', L.meldung || 'Der Lauf wartet, bis du ihn fortsetzt.'];
     if (L.status !== 'laeuft') return [L.status === 'fertig' ? 'Lauf abgeschlossen' : 'Lauf abgebrochen', name + ' vom ' + tagzeit(L.gestartet) + (L.beendet ? ' bis ' + tagzeit(L.beendet) + ', Dauer ' + dauer((new Date(L.beendet) - new Date(L.gestartet)) / 1000) : '') + '.' + (L.status === 'abgebrochen' && L.meldung && !/^Vom Benutzer/.test(L.meldung) ? ' ' + L.meldung : '')];
     if (s.fortsetzenIn != null) return ['Weiter in ' + s.fortsetzenIn + ' Sekunden', 'Der Lauf wurde unterbrochen. Was beim Neustart erkannt wurde, steht im Protokoll.'];
-    const a = L.aktuell, k = a ? a.kern : null, kd = D && k != null ? D.kerne[k] : null, regel = D && D.einstellungen ? D.einstellungen.automatik : Z.einst.automatik, durchgang = L.volllast && L.volllast.durchgang > 1 ? ' Durchgang ' + L.volllast.durchgang + '.' : '';
-    if (a && a.alle) return ['Alle Kerne rechnen gleichzeitig', (L.modus === 'pruefen' ? 'Jeder Kern läuft mit seinem aktuellen Takt.' : 'Das ist die Volllastprüfung mit den gefundenen Werten.') + durchgang];
+    const a = L.aktuell, k = a ? a.kern : null, kd = D && k != null ? D.kerne[k] : null, regel = D && D.einstellungen ? D.einstellungen.automatik : Z.einst.automatik, leer = L.phase === 'leerlauf', alle = leer ? L.leerlauf : L.volllast, durchgang = alle && alle.durchgang > 1 ? ' Durchgang ' + alle.durchgang + '.' : '', werte = L.modus === 'absichern' ? 'bisherigen' : 'gefundenen';
+    if (a && a.alle) return [leer ? 'Alle Kerne ruhen und werden kurz geweckt' : 'Alle Kerne rechnen gleichzeitig', (L.modus === 'pruefen' ? 'Jeder Kern läuft mit seinem aktuellen ' + (x ? 'Takt.' : 'Wert.') : 'Das ist die ' + (leer ? 'Leerlaufprüfung' : 'Volllastprüfung') + ' mit den ' + werte + ' Werten.') + durchgang];
     let grund = '';
     if (L.phase === 'validierung') grund = L.blockName ? 'Das ist die Endprüfung der ' + L.blockName + ' mit ihren gefundenen Werten.' : 'Das ist die Endprüfung mit allen gefundenen Werten.';
     else if (L.phase === 'volllast') grund = 'Gleich folgt die Volllastprüfung.' + durchgang;
+    else if (leer) grund = 'Gleich folgt die Leerlaufprüfung.' + durchgang;
     else if (L.modus === 'pruefen') grund = x ? 'Der Takt bleibt dabei, wie er ist.' : 'Die Werte bleiben dabei, wie sie sind.';
     else if (L.modus === 'absichern') grund = x ? 'Bei einem Fehler sinkt der Takt dieser Einheit um ' + stufen(regel.feinSchritt) + '.' : 'Bei einem Fehler steigt der Wert dieses Kerns um ' + regel.feinSchritt + '.';
     else if (kd && x) grund = kd.stabil != null && a.wert < kd.stabil ? wertText(kd.stabil, k) + ' hat bestanden, jetzt ' + stufen(kd.stabil - a.wert) + ' höher.' : kd.stabil == null && kd.fehlerBei != null ? wertText(kd.fehlerBei, k) + ' hatte einen Fehler, jetzt tiefer.' : 'Der erste Test läuft mit dem Startwert.';
@@ -1459,16 +1480,22 @@ class LaufSeite extends Seite {
     const lps = J.lps && J.lps.length ? J.lps : a.lps || [];
     return [einheitName(k) + ' wird ' + (L.modus === 'pruefen' ? '' : 'mit ' + wertText(a.wert, k) + ' ') + 'geprüft', (istE(k) && lps.length ? 'Gerade LP ' + lps[0] + '. ' : '') + grund];
   }
+  /* Wo der Lauf gerade steht: Runde der Nacht, Abschnitt und was noch zu prüfen ist */
+  woran() {
+    const L = this.L, J = Z.s.job, st = L.endstand, zyklen = L.phase === 'pruefen' && this.D ? this.D.einstellungen.pruefen.zyklen : 0, wort = { volllast: 'Volllastprüfung', leerlauf: 'Leerlaufprüfung' }[L.phase], stand = L[L.phase], rest = st && st.ziel > 0 && L.phase !== 'suche' ? st.ziel - st.sekunden - (J ? J.sekunden : 0) : 0;
+    return [st && st.runde > 1 && 'Runde ' + st.runde, wort ? wort + (stand && stand.durchgang > 1 ? ', Durchgang ' + stand.durchgang : '') : 'Zyklus ' + L.zyklus + (zyklen > 0 ? ' von ' + zyklen : '') + (['absichern', 'validierung'].includes(L.phase) ? ', ' + L.fehlerfreieZyklen + ' fehlerfrei' : ''), rest > 0 && 'noch ' + dauer(rest), 'seit ' + dauer((Date.now() - new Date(L.gestartet)) / 1000)].filter(Boolean).join(', ');
+  }
   kasten() {
     const s = Z.s, L = this.L, aktiv = laufAktiv(), m = this.state.modus, e = Z.einst, [satz, grund] = this.satz(), tasten = this.tasten(), [sperre, einr] = aktiv ? ['', false] : this.sperre(m), texte = this.modi, f = s.kern && s.kern.fehlschlag, hin = !!(f && L && L.id === f.lauf);
-    const soll = L && L.phase === 'pruefen' && this.D && this.D.einstellungen.pruefen.zyklen > 0 ? ' von ' + this.D.einstellungen.pruefen.zyklen : '';
     return {
       satz, grund, aktiv, frei: !aktiv, laufart: aktiv ? 'aktiv' : 'frei', neuTitel: !!L, tasten: tasten.map((t, i) => t && { text: t[0], tippen: t[1], art: i === 0 ? 'haupt' : '' }).filter(Boolean),
       zumBios: !!L && L.status === 'fertig' && L.modus !== 'pruefen' && Z.verbunden, biosGehen: (ev) => { ev.preventDefault(); App.geh(istIntel() ? 'takt' : 'co'); }, hatTasten: tasten.some(Boolean),
-      laufText: aktiv ? heil(modusName(L) + ' mit ' + PROGRAMM[L.programm]) : '', laufZeit: aktiv ? (L.phase === 'volllast' ? 'Volllastprüfung' + (L.volllast && L.volllast.durchgang > 1 ? ', Durchgang ' + L.volllast.durchgang : '') : 'Zyklus ' + L.zyklus + soll + (['absichern', 'validierung'].includes(L.phase) ? ', ' + L.fehlerfreieZyklen + ' fehlerfrei' : '')) + ', seit ' + dauer((Date.now() - new Date(L.gestartet)) / 1000) : '',
+      laufText: aktiv ? heil(modusName(L) + ' mit ' + PROGRAMM[L.programm]) : '', laufZeit: aktiv ? this.woran() : '',
       ...(aktiv ? this.testteil() : { tests: [], testText: '', zeitText: '' }),
-      modi: Object.keys(texte).map((n) => ({ name: MODUS[n], text: texte[n], an: m === n, ring: m === n ? '0 0 0 2px var(--text)' : 'none', waehle: () => { merke('modus', n); this.setState({ modus: n }); if (n === 'volllast' && Z.einst.programm === 'prime95') this.programm('ycruncher'); } })),
-      programm: e.programm, programmWaehlen: (ev) => this.programm(ev.target.value), ohnePrime: m === 'volllast', fakten: aktiv ? '' : this.fakten(m).join('. ') + '.', sperre, fehlt: !!sperre, zeigEinr: einr, zuEinr: () => App.geh('einr'), zuEinst: () => App.geh('einst'),
+      modi: Object.keys(texte).map((n) => ({ name: MODUS[n], text: texte[n], an: m === n, ring: m === n ? '0 0 0 2px var(--text)' : 'none', waehle: () => { merke('modus', n); this.setState({ modus: n }); if (n === 'volllast' && Z.einst.programm === 'prime95') this.stelle('programm', 'ycruncher'); } })),
+      programm: e.programm, programmWaehlen: (ev) => this.stelle('programm', ev.target.value), ohnePrime: m === 'volllast',
+      hatDauer: !istIntel(), dauerName: m === 'pruefen' ? 'Dauer' : 'Endprüfung', dauer: this.nacht ? 'nacht' : 'einmal', dauerWaehlen: (ev) => this.stelle('endpruefung.dauer', ev.target.value),
+      dauerEinmal: m === 'pruefen' && +e.pruefen.zyklen !== 1 ? (e.pruefen.zyklen > 0 ? e.pruefen.zyklen + ' Zyklen' : 'ohne Ende') : 'ein Durchgang', dauerNacht: 'über Nacht, ' + ((e.endpruefung || {}).stunden || 8) + ' Stunden', fakten: aktiv ? '' : this.fakten(m).join('. ') + '.', sperre, fehlt: !!sperre, zeigEinr: einr, zuEinr: () => App.geh('einr'), zuEinst: () => App.geh('einst'),
       startText: MODUS[m] + ' starten', startArt: L ? '' : 'haupt', starten: () => this.starten(),
       hatDiagnose: hin, diagnose: hin ? f.satz : '', zurDiagnose: () => { App.hol('diagnose').zeigeLauf(); App.geh('diagnose'); },
       log: Z.ereignisse.map((y) => ({ $k: y.id, zeit: uhr(y.zeit), text: heil(y.text), farbe: logFarbe(y.typ) }))
@@ -1484,15 +1511,15 @@ class LaufSeite extends Seite {
     else if (kd && kd.aktiv && L.modus !== 'pruefen') wert = (kd.fertig || L.phase === 'validierung') && kd.ergebnis != null ? kd.ergebnis : kd.wert;
     if (jetzt && !alle && L.modus !== 'pruefen') wert = L.aktuell.wert;
     /* Beim Ausloten zählt ein Fehler erst nach der Suche: Vorher ist er die gesuchte Grenze */
-    const spaet = !!l && !l.ok && !l.wirkungslos && (!suche || ['validierung', 'volllast'].includes(l.phase));
+    const spaet = !!l && !l.ok && !l.wirkungslos && (!suche || ['validierung', 'volllast', 'leerlauf'].includes(l.phase));
     const faul = !!kd && (kd.instabil || (!kd.aktiv ? kd.fehler > 0 : spaet)), gut = !!kd && kd.aktiv && !faul && (suche ? kd.fertig : !!l && l.ok);
     return { kd, verlauf: v, wert, jetzt, alle, faul, gut, suche, dabei: !kd || kd.aktiv, deckel: !!kd && kd.fertig && kd.deckel != null && kd.stabil != null && kd.stabil <= kd.deckel };
   }
   lage(k, a) {
     const L = this.L, kd = a.kd;
-    if (a.jetzt) return a.alle ? 'Volllast, alle gleichzeitig' : 'prüft gerade';
+    if (a.jetzt) return !a.alle ? 'prüft gerade' : L.phase === 'leerlauf' ? 'Leerlauf, alle gleichzeitig' : 'Volllast, alle gleichzeitig';
     if (!kd) return '';
-    if (!kd.aktiv) return kd.fehler > 0 ? 'Fehler unter Volllast' : 'nicht im Lauf';
+    if (!kd.aktiv) return !(kd.fehler > 0) ? 'nicht im Lauf' : a.verlauf.some((t) => t.phase === 'leerlauf' && !t.ok) ? 'Fehler im Leerlauf' : 'Fehler unter Volllast';
     if (kd.instabil) return 'kein stabiler Wert';
     if (a.faul) return 'Fehler';
     if (a.suche) return kd.fertig ? (kd.stabil != null && istIntel() && kd.stabil > 0 ? 'Fehler schon bei Werk' : 'fertig') : laufAktiv() && L.phase === 'suche' ? (kd.tests || !istIntel() ? 'als Nächstes ' : 'wartet, beginnt mit ') + wertText(kd.wert, k) : '';
@@ -1510,21 +1537,21 @@ class LaufSeite extends Seite {
     if (laufend) st.push({ wert: L.modus !== 'pruefen' ? L.aktuell.wert : kd ? kd.wert : a.wert, art: 'jetzt' });
     /* Höhe der Stufe: bei AMD die Absenkung, bei Intel die Stufen über dem Werkstakt */
     const tiefe = st.map((t) => (x ? ab - t.wert : Math.abs(t.wert || 0))), lo = Math.min(...tiefe), hi = Math.max(...tiefe), hoch = (i) => 26 + (hi > lo ? (tiefe[i] - lo) / (hi - lo) : .6) * 82, letzter = st.map((t) => t.art).lastIndexOf('fehler'), nr = Math.min(st.length - 1, this.state.stufe ?? (letzter >= 0 ? letzter : st.length - 1)), t = st[nr];
-    const ort = (y) => ({ validierung: 'Endprüfung', volllast: 'Volllast' }[y.phase] || ''), wort = (y) => (y.art === 'jetzt' ? 'läuft' : y.art === 'ohne' ? 'Takt folgt nicht' : (ort(y) ? ort(y) + (y.ok ? ' ' : ', ') : '') + (y.ok ? 'bestanden' : 'Fehler'));
-    const werte = [], zu = (name, wert, rot) => werte.push({ name, wert, farbe: rot ? 'var(--rot)' : 'var(--text)' }), regel = this.D && this.D.einstellungen ? this.D.einstellungen.automatik : null, takt = live.takt ? live.takt[k] : 0;
+    const ort = (y) => ({ validierung: 'Endprüfung', volllast: 'Volllast', leerlauf: 'Leerlauf' }[y.phase] || ''), wort = (y) => (y.art === 'jetzt' ? 'läuft' : y.art === 'ohne' ? 'Takt folgt nicht' : (ort(y) ? ort(y) + (y.ok ? ' ' : ', ') : '') + (y.ok ? 'bestanden' : 'Fehler'));
+    const werte = [], zu = (name, wert, rot) => werte.push({ name, wert, farbe: rot ? 'var(--rot)' : 'var(--text)' }), regel = this.D && this.D.einstellungen ? this.D.einstellungen.automatik : null, takt = live.takt ? live.takt[k] : 0, grade = ((s.smu || {}).kernTemp || [])[k];
     if (kd && a.suche) {
-      const abstand = regel ? +regel.sicherheitsabstand : 0, voll = a.verlauf.some((y) => y.phase === 'volllast' && !y.ok);
+      const abstand = regel ? +regel.sicherheitsabstand : 0, nach = [['volllast', 'Volllast'], ['leerlauf', 'Leerlauf']].filter(([p]) => a.verlauf.some((y) => y.phase === p && !y.ok)).map((y) => y[1]);
       zu('Stabil bis', kd.stabil != null ? f(kd.stabil) : 'noch kein Wert'); zu('Fehler bei', kd.fehlerBei != null ? f(kd.fehlerBei) : 'noch keiner', kd.fehlerBei != null);
-      zu(voll ? 'Ergebnis nach Volllast' : !(abstand > 0) ? 'Ergebnis' : a.deckel ? 'Ergebnis ohne Abstand' : 'Ergebnis mit Abstand' + (x ? '' : ' +' + abstand), kd.ergebnis != null ? f(kd.ergebnis) : 'offen');
+      zu(nach.length ? 'Ergebnis nach ' + reihe(nach) : !(abstand > 0) ? 'Ergebnis' : a.deckel ? 'Ergebnis ohne Abstand' : 'Ergebnis mit Abstand' + (x ? '' : ' +' + abstand), kd.ergebnis != null ? f(kd.ergebnis) : 'offen');
     } else if (kd) { zu(L.modus === 'pruefen' ? (x ? 'Takt' : 'Wert') : x ? 'Aktueller Takt' : 'Aktueller Wert', f(laufend && L.modus !== 'pruefen' ? L.aktuell.wert : L.modus === 'pruefen' && a.wert != null ? a.wert : kd.wert)); if (L.modus === 'absichern') zu('Startwert', f(kd.start)); }
     else if (mt != null) zu('Höchster Takt, gemessen', mal(mt)); else zu(x ? 'Aktueller Takt' : 'Aktueller Wert', f(a.wert));
     if (x && werk != null) zu('Werkstakt', mal(werk));
     if (kd) {
       zu('Tests', kd.tests + (kd.fehler ? ', davon ' + kd.fehler + ' Fehler' : kd.tests ? ', alle bestanden' : ''));
       if (kd.letzterTakt > 0) zu('Ø Takt im Test', ghz(kd.letzterTakt));
-      const warm = a.verlauf.filter((y) => y.tmax > 0); if (warm.length) zu('Max. Temperatur zuletzt', zahl(warm[warm.length - 1].tmax, 0) + ' °C');
+      const warm = a.verlauf.filter((y) => y.tmax > 0), eigen = warm.filter((y) => y.ktemp > 0).map((y) => y.ktemp); if (eigen.length || grade > 0) zu('Kerntemperatur', [grade > 0 && zahl(grade, 0) + ' °C', eigen.length && 'max. ' + zahl(Math.max(...eigen), 0) + ' °C'].filter(Boolean).join(', ')); else if (warm.length) zu('Max. Temperatur zuletzt', zahl(warm[warm.length - 1].tmax, 0) + ' °C');
       zu('WHEA (fremd)', kd.whea > 0 ? String(kd.whea) : 'keine', kd.whea > 0);
-    } else zu('Takt gerade', ghz(takt));
+    } else { zu('Takt gerade', ghz(takt)); if (grade > 0) zu('Temperatur gerade', zahl(grade, 0) + ' °C'); }
     let plan = '';
     if (kd && x && a.suche && L.phase === 'suche' && !kd.fertig && kd.aktiv && laufAktiv()) {
       const w = laufend ? L.aktuell.wert : kd.wert, abstand = +regel.sicherheitsabstand;
@@ -1536,7 +1563,7 @@ class LaufSeite extends Seite {
       titel: einheitName(k), lage: this.lage(k, a), unter: x ? [worte || lpText(e.lps), mt != null ? 'gemessen ' + mal(mt) : werk != null ? 'Werk ' + mal(werk) : '', vorzugskern(k) ? 'Vorzugskern' : ''].filter(Boolean).join(', ') : ['CCD ' + ccd + (istVcache(ccd) ? ' mit 3D V-Cache' : ''), r && r.rang ? 'Rang ' + r.rang[k] + ' von ' + r.rang.length : '', r && r.wert && r.wert[k] != null ? 'CPPC ' + r.wert[k] : ''].filter(Boolean).join(', '),
       leer: !st.length, etwas: st.length > 0, aelter: alt > 0, aelterText: alt + (alt === 1 ? ' älterer Test ausgeblendet' : ' ältere Tests ausgeblendet'), plan, hatPlan: !!plan, werte,
       stufen: st.map((y, i) => ({ text: f(y.wert), waehle: () => this.setState({ stufe: i }), an: i === nr, ansage: f(y.wert) + ' ' + wort(y), hoehe: hoch(i).toFixed(0), rest: (110 - hoch(i)).toFixed(0), farbe: y.art === 'jetzt' ? (x ? 'linear-gradient(0deg, #01B0FD, #8D12F5 62%, #FB2F79)' : 'linear-gradient(180deg, #01B0FD, #8D12F5 62%, #FB2F79)') : y.art === 'fehler' ? 'var(--fehler)' : y.art === 'ohne' ? 'var(--sucht)' : 'var(--fertig)', grund: i === nr ? 'var(--flaeche2)' : 'transparent', schrift: i === nr ? 'var(--text)' : 'var(--leise)' })),
-      test: !t ? '' : t.art === 'jetzt' ? 'Wird gerade geprüft' + (L.aktuell.zeit ? ', seit ' + uhr(L.aktuell.zeit, 1) : '') + '.' : (t.lp != null && istE(k) ? 'LP ' + t.lp + ': ' : '') + (t.art === 'ohne' ? 'Takt folgt nicht, um ' : (ort(t) ? ort(t) + ' ' : '') + (t.ok ? (ort(t) ? 'bestanden um ' : 'Bestanden um ') : (ort(t) ? 'mit Fehler um ' : 'Fehler um '))) + uhr(t.zeit, 1) + (t.takt ? ', Ø ' + ghz(t.takt) : '') + (t.tmax > 0 ? ', max. ' + zahl(t.tmax, 0) + ' °C' : '') + (t.pmax > 0 ? ', ' + zahl(t.pmax, 0) + ' W' : '') + '.',
+      test: !t ? '' : t.art === 'jetzt' ? 'Wird gerade geprüft' + (L.aktuell.zeit ? ', seit ' + uhr(L.aktuell.zeit, 1) : '') + '.' : (t.lp != null && istE(k) ? 'LP ' + t.lp + ': ' : '') + (t.art === 'ohne' ? 'Takt folgt nicht, um ' : (ort(t) ? ort(t) + ' ' : '') + (t.ok ? (ort(t) ? 'bestanden um ' : 'Bestanden um ') : (ort(t) ? 'mit Fehler um ' : 'Fehler um '))) + uhr(t.zeit, 1) + (t.takt ? ', Ø ' + ghz(t.takt) : '') + (t.tmax > 0 ? ', max. ' + zahl(t.ktemp || t.tmax, 0) + ' °C' : '') + (t.pmax > 0 ? ', ' + zahl(t.pmax, 0) + ' W' : '') + '.',
       ursache: t && t.art === 'fehler' ? heil(t.grund || t.typ || 'unbekannt') : ''
     };
   }
@@ -1632,15 +1659,18 @@ class WerteSeite extends Seite {
 
   /* ---- Ergebnis des Laufs zum Übertragen ins BIOS ---- */
   ergebnis() {
-    const L = Z.s.lauf, D = Z.laufDetail, x = istIntel();
-    if (!L || !D || !D.kerne || L.modus === 'pruefen') return null;
+    const L = Z.s.lauf, D = Z.laufDetail, x = istIntel(), b = x ? null : Z.s.biosCo;
+    if (!L || !D || !D.kerne) return null;
+    /* Beim Prüfen ist das Ergebnis, was geprüft wurde, aber nur nach einem bestandenen Gesamttest */
+    if (L.modus === 'pruefen') return b && b.werte ? { werte: b.werte, quelle: 'Mit „Prüfen“ bestanden, fertig am ' + tagzeit(L.beendet) + '.', warnungen: [], instabil: [], offen: false } : null;
     const suche = L.modus === 'ausloten', abstand = suche && D.einstellungen ? +D.einstellungen.automatik.sicherheitsabstand : 0, roh = D.kerne.map((kd, k) => (D.endwerte ? D.endwerte[k] : suche ? kd.ergebnis : kd.wert)), werte = roh.map((w, k) => (w == null ? null : x ? (bezugTakt(k) == null ? null : bezugTakt(k) - w) : w));
     const deckel = (kd) => kd.fertig && kd.deckel != null && kd.stabil != null && kd.stabil <= kd.deckel, aktive = D.kerne.filter((kd) => kd.aktiv), ohne = !(abstand > 0) || (x && aktive.length > 0 && aktive.every(deckel)), mit = ohne ? '' : x ? ', mit ' + stufen(abstand).replace('eine Stufe', 'einer Stufe') + ' Abstand zur Grenze' : ', mit Abstand +' + abstand + ' zur Grenze', wort = suche ? (x ? 'des Auslotens' : 'von Ausloten') : x ? 'des Absicherns' : 'von Absichern';
     const quelle = (L.status === 'fertig' ? 'Ergebnis ' + wort + ', fertig am ' + tagzeit(L.beendet) + mit : D.endwerte ? 'Endwerte des Laufs' + mit : L.status === 'abgebrochen' ? 'Zwischenstand, der Lauf wurde abgebrochen' : suche ? 'Zwischenstand, die Suche läuft noch' + mit : 'Zwischenstand des Laufs') + '.';
     /* Was dabei auffiel */
     const w = [], rot = (t) => w.push({ t, ton: 'rot' }), gelb = (t) => w.push({ t, ton: 'warn' }), namen = (l) => reihe(l.map(einheitName)), index = (pruefe) => D.kerne.map((kd, k) => (pruefe(kd, k) ? k : -1)).filter((k) => k >= 0);
+    const spaet = (phase) => index((kd) => (kd.verlauf || []).some((v) => v.phase === phase && !v.ok));
     if (x) {
-      const unter = index((kd, k) => roh[k] != null && roh[k] > 0), am = index(deckel), voll = index((kd) => (kd.verlauf || []).some((v) => v.phase === 'volllast' && !v.ok));
+      const unter = index((kd, k) => roh[k] != null && roh[k] > 0), am = index(deckel), voll = spaet('volllast');
       if (unter.length === 1) { const k = unter[0]; rot(einheitName(k) + (D.kerne[k].instabil ? ' hat keinen stabilen Wert gefunden' : ' war schon mit Werk ' + mal(werkTakt(k)) + ' instabil') + ' und bekommt ' + mal(werte[k]) + '. Behalte ' + (istE(k) ? 'sie' : 'ihn') + ' im Blick.'); }
       else if (unter.length) rot(namen(unter) + ' waren schon mit dem Werkstakt instabil und bekommen weniger. Behalte sie im Blick.');
       if (am.length && am.length === aktive.length && am.every((k) => D.kerne[k].ergebnis === 0)) gelb('Ein Takt über dem Werkstakt wirkt bei diesem Prozessor nicht. Die Ergebnisse entsprechen dem Werkstakt' + (abstand > 0 ? ', ohne Abstand' : '') + '.');
@@ -1650,8 +1680,44 @@ class WerteSeite extends Seite {
       const l = index((kd) => kd.instabil);
       if (l.length === 1) rot('Kern ' + l[0] + ' hat keinen stabilen Wert gefunden und bleibt auf ' + plus(werte[l[0]]) + '. Bitte von Hand prüfen.');
       else if (l.length) rot('Kern ' + reihe(l) + ' haben keinen stabilen Wert gefunden. Bitte von Hand prüfen.');
+      for (const [phase, wo] of [['volllast', 'unter Volllast'], ['leerlauf', 'im Leerlauf']]) { const k = spaet(phase); if (k.length) gelb('Nach Fehlern ' + wo + ' angehoben: ' + namen(k) + '.'); }
     }
     return { werte, quelle, warnungen: w, instabil: D.kerne.map((kd) => !!kd.instabil), offen: werte.some((y) => y == null) };
+  }
+
+  /* ---- Ins BIOS schreiben (nur AMD): Ob und was geschrieben werden darf, entscheidet der Server ---- */
+  bios() {
+    const b = istIntel() ? null : Z.s.biosCo;
+    if (!b) return { hatBios: false, mitSchreiben: false };
+    const l = b.letztes, g = l && l.gelesen, probe = b.art === 'probe', frei = b.stufe === 'frei', teile = []; let ton = '';
+    const sag = (t, f) => { teile.push(t); if (f && ton !== 'rot') ton = f; };
+    if (b.stufe === 'ohne') sag('Direkt ins BIOS schreiben geht auf diesem PC nicht. ' + b.grund);
+    else if (b.stufe === 'wartet') sag(l.art === 'probe' ? 'Probe geschrieben um ' + uhr(l.zeit, 1) + '. Starte den PC jetzt neu (nicht herunterfahren) und öffne ZenStep wieder, dann vergleicht es die Werte.' : 'Ins BIOS geschrieben um ' + uhr(l.zeit, 1) + '. Die Werte gelten ab dem nächsten Neustart, danach prüft ZenStep, ob sie angekommen sind.', 'warn');
+    else {
+      const daneben = !!g && !g.passt;
+      if (l && l.fehler && !b.neustart) sag(l.fehler, 'rot');
+      if (daneben) sag((l.art === 'probe' ? 'Die Probe kam' : 'Die Werte kamen') + ' nicht richtig an, nach dem Neustart standen andere Werte im Prozessor. Steht Precision Boost Overdrive im BIOS auf Advanced?' + (frei && probe ? ' Danach lässt sich die Probe wiederholen.' : ''), 'rot');
+      if (b.stufe === 'drin') sag('Diese Werte stehen im BIOS: Nach dem letzten Start hatte jeder Kern genau seinen.', 'gut');
+      else if (b.stufe === 'gesperrt') sag('Noch nicht fürs BIOS freigegeben. ' + [].concat(b.gruende).join(' '));
+      else if (!frei) sag('Direkt ins BIOS schreibt ZenStep erst nach einem bestandenen Gesamttest: jeder Kern einzeln, dann alle unter Volllast und im Leerlauf.');
+      else if (!probe) sag((g && g.passt && l.art === 'probe' ? 'Die Probe kam richtig an.' : 'Der Gesamttest ist bestanden.') + ' Jetzt lassen sich die Werte dauerhaft schreiben.', 'gut');
+      else if (!daneben) sag('Der Gesamttest ist bestanden. Beim ersten Mal schreibt ZenStep nur eine Probe mit kleinen Werten und vergleicht sie nach dem Neustart.', 'gut');
+    }
+    /* Ein Profil, das nach der Anmeldung andere Werte setzt, überdeckt die aus dem BIOS */
+    const soll = b.stufe === 'drin' ? b.werte : b.stufe === 'wartet' && l.art === 'werte' ? l.werte : null, p0 = Z.s.profile || {}, auto = String(p0.automatik || '').toLowerCase(), p = auto && (p0.liste || []).find((y) => String(y.name).toLowerCase() === auto);
+    if (soll && p && p.co && p.co.length && p.co.some((w, k) => w !== soll[k])) sag('Das Profil „' + p.name + '“ setzt nach der Anmeldung aber andere.', 'warn');
+    return {
+      hatBios: true, biosNotiz: heil(teile.join(' ')), biosTon: ton, mitSchreiben: b.stufe !== 'ohne', schreibText: frei && probe ? 'Probe ins BIOS schreiben' : 'Ins BIOS schreiben', schreibArt: frei ? 'haupt' : '', schreibZu: !frei || !!App.belegt() || !!this.state.schreibt,
+      schreiben: () => {
+        const werte = probe ? b.probe : b.werte, tiefster = Math.min(...werte), liste = Array.from({ length: Z.s.cpu.ccds }, (_, c) => ccdKerne(c)).map((k) => 'Kern ' + k[0] + ' bis ' + k[k.length - 1] + ': ' + k.map((i) => minus(werte[i])).join(', ')).join('\n');
+        const mitte = probe ? 'Die Probe zeigt, ob jeder Wert beim richtigen Kern ankommt. Kein Wert liegt tiefer als ' + minus(tiefster) + (Math.max(...b.werte) <= tiefster ? ', und das hat im Test jeder Kern geschafft' : '') + '. Sie ersetzt die Curve-Optimizer-Werte im BIOS und gilt ab dem nächsten Neustart.' : 'Sie gelten ab dem nächsten Neustart, schon bevor Windows startet, und bleiben auch ohne ZenStep.';
+        App.frage(probe ? 'Probe ins BIOS schreiben?' : 'Diese Werte ins BIOS schreiben?', liste + '\n\n' + mitte + '\n\nSichere vorher dein BIOS-Profil. Startet der PC nicht mehr, hilft nur ein CMOS-Reset, und der setzt alle BIOS-Einstellungen zurück.', [[probe ? 'Probe schreiben' : 'Ins BIOS schreiben', 'haupt', async () => {
+          this.setState({ schreibt: true });
+          await aktion('/api/bios/schreiben', { art: b.art, werte }, probe ? 'Probe geschrieben. Jetzt den PC neu starten.' : 'Ins BIOS geschrieben. Die Werte gelten ab dem nächsten Neustart.');
+          this.setState({ schreibt: false });
+        }], ['Abbrechen', '', null]], true);
+      }
+    };
   }
 
   /* ---- Grenzen: PBO bei AMD, PL1 und PL2 bei Intel ---- */
@@ -1708,10 +1774,10 @@ class WerteSeite extends Seite {
 
   renderVals() {
     const s = Z.s, st = this.state, x = istIntel(), i = s.intel || {}, g = this.gesetzt(), fest = this.fest, texte = this.texte(), werte = texte.map((t, k) => ganzzahl(t) ?? (g ? g[k] : null)), n = g ? werte.filter((w, k) => w !== g[k]).length : 0, L = s.lauf, laeuft = !!(L && L.status === 'laeuft'), bench = !!(s.bench && s.bench.status === 'laeuft');
-    const zu = x ? laufOderBench() || !i.mailbox || !(i.takt && i.takt.takt) : laeuft || bench || !s.vor.smu, name = g ? standName(g) : '', fehler = x ? (i.takt && i.takt.fehler) || i.fehler : !s.vor.smu ? 'ZenStates-Core fehlt. Unter „Einrichtung“ lässt es sich laden.' : s.co && s.co.fehler, aendert = laeuft && L.modus !== 'pruefen';
+    const zu = x ? laufOderBench() || !i.mailbox || !(i.takt && i.takt.takt) : laeuft || bench || !s.vor.smu, name = g ? standName(g) : '', ausBios = !x && !!g && !!s.pbo && !!s.pbo.start && !!s.pbo.start.co && s.pbo.start.co.length === g.length && g.every((w, k) => w === s.pbo.start.co[k]), fehler = x ? (i.takt && i.takt.fehler) || i.fehler : !s.vor.smu ? 'ZenStates-Core fehlt. Unter „Einrichtung“ lässt es sich laden.' : s.co && s.co.fehler, aendert = laeuft && L.modus !== 'pruefen';
     const gelesen = fest && i.hoechst ? 'gemessen ' + uhr(i.hoechst.zeit) : x ? (i.takt && i.takt.zeit && !i.takt.fehler ? 'ausgelesen ' + uhr(i.takt.zeit) : '') : s.co && s.co.zeit && !s.co.fehler ? 'ausgelesen ' + uhr(s.co.zeit) : '';
     const satz = fest ? (g ? 'Der Takt lässt sich hier nur messen' : 'Der Takt lässt sich nicht lesen') : !g ? (x ? 'Der Takt lässt sich nicht lesen' : 'Die Werte lassen sich nicht lesen') : aendert ? 'Der Lauf ändert die Werte gerade' : n ? (n === 1 ? 'Ein Feld ist geändert' : n + ' Felder sind geändert') : name.startsWith('Profil ') ? 'Profil „' + name.slice(7) + '“ gilt gerade' : name === 'Werkstakt' ? 'Der Werkstakt gilt gerade' : name === 'ohne Curve Optimizer' ? 'Der Curve Optimizer steht auf 0' : 'Eigene Werte gelten gerade';
-    const erklaerung = fest ? i.mailboxText : !g ? fehler || 'Der Server hat sie noch nicht gelesen.' : x ? 'Gilt bis zum nächsten Neustart. Dauerhaft im BIOS bei den Multiplikatoren je Kern und je E-Gruppe eintragen.' : 'Gilt bis zum nächsten Neustart. Dauerhaft im BIOS unter Precision Boost Overdrive, Curve Optimizer, Per Core.';
+    const erklaerung = fest ? i.mailboxText : !g ? fehler || 'Der Server hat sie noch nicht gelesen.' : x ? 'Gilt bis zum nächsten Neustart. Dauerhaft im BIOS bei den Multiplikatoren je Kern und je E-Gruppe eintragen.' : ausBios && g.some((w) => w !== 0) ? 'So stehen sie im BIOS, sie gelten also auch nach dem nächsten Neustart.' : 'Gilt bis zum nächsten Neustart. Dauerhaft im BIOS unter Precision Boost Overdrive, Curve Optimizer, Per Core.';
     const e = this.ergebnis(), erg = e ? e.werte : texte.map(() => null), H = x ? 252 : 310, tief = x ? 0 : Math.max(30, -s.cpu.coMin), px = x ? 0 : H / tief, basis = 100, stufe = 24, tippe = (k) => (ev) => { const t = ev.target.value; this.setState({ texte: this.texte().map((y, j) => (j === k ? t : y)) }); }, fertig = (k) => () => { const w = ganzzahl((this.state.texte || [])[k]), alt = g ? g[k] : null; if (this.state.texte && (w ?? alt) != null) this.setState((y) => ({ texte: y.texte.map((t, j) => (j === k ? this.f(this.enge(k, w ?? alt)) : t)) })); };
     const kern = (k) => {
       const w = werte[k], neu = g && w !== g[k], y = erg[k], ok = y != null, werk = x ? bezugTakt(k) : 0, diff = x && w != null && werk != null ? w - werk : 0, h = w == null ? 0 : x ? (werk == null ? 0 : klemme(diff ? basis + diff * stufe : basis - 5, 10, H)) : klemme(-w, 0, tief) * px, eh = !ok ? 0 : x ? klemme(basis + (y - werk) * stufe, 10, H) : klemme(-y, 0, tief) * px, krumm = !!e && e.instabil[k] && !neu;
@@ -1730,7 +1796,7 @@ class WerteSeite extends Seite {
       liste: () => App.kopiere(x ? erg.map((w, k) => einheitName(k) + ': x' + w).join('\n') : erg.join(', ')), zeilen: () => App.kopiere(erg.map((w, k) => 'Kern ' + k + ': ' + w).join('\n')), uebernehmen: () => this.setState({ texte: erg.map((w) => this.f(w)) }),
       reihentitel: x ? 'Takt je Kern' : 'Wert je Kern', gelesen, lesenZu2: x ? !i.geladen || laeuft : !s.vor.smu || laeuft, lesen, schritt: st.schritt, schrittTippen: (ev) => this.setState({ schritt: ev.target.value }),
       alleAendern: () => { const d = ganzzahl(st.schritt); if (d != null) this.aendern((w) => w + d); else App.meldung('Bitte eine Zahl eintragen, etwa −5.', true); }, alleNull: () => this.aendern((w, k) => (x ? werkAlle[k] ?? w : 0)), gruppen,
-      ...this.grenzen(), ...(x ? this.spannung() : {}), ...this.profile()
+      ...this.bios(), ...this.grenzen(), ...(x ? this.spannung() : {}), ...this.profile()
     };
   }
 }
@@ -2114,7 +2180,7 @@ const DGKERN = [['Befehle', '2048 kleine Programmstücke mit vielen Sprüngen'],
 const DGERGEBNIS = { ohne: ['kein Fehler', 'gut'], befund: ['Fehler', 'rot'], absturz: ['Absturz', 'rot'], haenger: ['Kern hing', 'rot'], abgebrochen: ['abgebrochen', 'leise'] };
 const DGANDERES = [['takt', 'RAM-Takt'], ['timing', 'ein Timing'], ['riegel', 'Riegel oder Steckplatz'], ['andere', 'etwas anderes'], ['nichts', 'nichts, nur wiederholen']];
 const DGTYP = { RECHENFEHLER: 'Falsches Ergebnis', DATEN: 'Falsche Daten im RAM', PROZESS: 'Prüfprogramm abgestürzt', LAST: 'Prüfprogramm hing', WHEA: 'WHEA-Meldung', ABSTURZ: 'PC abgestürzt', WAERME: 'Temperaturgrenze' };
-const DGPHASE = { suche: 'beim Ausloten', validierung: 'in der Endprüfung', volllast: 'unter Volllast', pruefen: 'allein', absichern: 'allein' };
+const DGPHASE = { suche: 'beim Ausloten', validierung: 'in der Endprüfung', volllast: 'unter Volllast', leerlauf: 'im Leerlauf', pruefen: 'allein', absichern: 'allein' };
 const DGABSTURZ = { kernhaengt: 'Ein Kern hing fest', maschinenfehler: 'Fehler im Prozessor', waerme: 'Zu heiß', strom: 'Versorgung ausgefallen', daten: 'Falsche Daten im System', eingefroren: 'PC eingefroren', ohnespur: 'Neustart ohne Spur' };
 const DGMODUS = { fabric: 'NGU und D2D', ramtest: 'RAM-Test', pruefen: 'Prüfen', volllast: 'Volllast', absichern: 'Absichern', ausloten: 'Ausloten' };
 const DGRESERVE = { absturz: ['Absturz', 'PC abgestürzt'], 'startet-nicht': ['startet nicht', 'Windows startet damit nicht'], uebersprungen: ['–', 'übersprungen'] };
@@ -2485,8 +2551,8 @@ class EinstSeite extends Seite {
         ['prime95.modus', 'seg', 'Befehlssatz', '', [['SSE', 'SSE'], ['AVX', 'AVX'], ['AVX2', 'AVX2'], ['AVX512', 'AVX-512']]],
         ['prime95.fft', 'sel', 'FFT-Bereich', 'SSE mit großen FFTs belastet wenig und lässt die Kerne hoch takten.', FFTBEREICHE],
         ['prime95.fftMin', 'num', 'Eigener Bereich von', '', ['K', 4, 65536], w('prime95.fft') !== 'Eigener'], ['prime95.fftMax', 'num', 'Eigener Bereich bis', '', ['K', 4, 65536], w('prime95.fft') !== 'Eigener']] },
-      { name: 'Code-Test', kurz: (w('codetest.compiler') ? 'mit Compiler' : 'ohne Compiler') + (x ? ', ' + w('codetest.volllastMinuten') + ' min unter Volllast' : ''), text: 'Rechnet einige tausend verschiedene Funktionen mit Sprüngen und Tabellen wie ein Compiler, fordert immer wieder frischen Speicher an und prüft jedes Ergebnis auf das Bit genau.', felder: [
-        x && ['codetest.volllastMinuten', 'num', 'Minuten unter Volllast', 'So lange rechnen alle Kerne gleichzeitig, im Modus Volllast und am Ende von Ausloten und Prüfen. Möglich sind bis zu 1440 Minuten (24 Stunden). 0 schaltet die Prüfung bei Ausloten und Prüfen ab.', ['min', 0, 1440]],
+      { name: 'Code-Test', kurz: (w('codetest.compiler') ? 'mit Compiler' : 'ohne Compiler') + ', ' + w('codetest.volllastMinuten') + ' min unter Volllast', text: 'Rechnet einige tausend verschiedene Funktionen mit Sprüngen und Tabellen wie ein Compiler, fordert immer wieder frischen Speicher an und prüft jedes Ergebnis auf das Bit genau.', felder: [
+        ['codetest.volllastMinuten', 'num', 'Minuten unter Volllast', x ? 'So lange rechnen alle Kerne gleichzeitig, im Modus Volllast und am Ende von Ausloten und Prüfen. Möglich sind bis zu 1440 Minuten (24 Stunden). 0 schaltet die Prüfung bei Ausloten und Prüfen ab.' : 'So lange rechnen in der Endprüfung alle Kerne gleichzeitig, wenn der Code-Test gewählt ist. Möglich sind bis zu 1440 Minuten (24 Stunden), 0 lässt die Volllast weg.', ['min', 0, 1440]],
         ['codetest.compiler', 'hak', 'Compiler mitprüfen', v.compiler ? 'Übersetzt eine mitgelieferte Quelldatei immer wieder mit ' + (v.compilerName || 'dem Compiler') + '. Jedes Ergebnis muss Bit für Bit gleich sein, ein Absturz des Compilers zählt als Fehler. Ist Visual Studio installiert, nimmt ' + m + ' dessen cl.exe, sonst den mitgelieferten GCC.' : 'Kein Compiler gefunden, weder Visual Studio noch der mitgelieferte GCC. Der Code-Test läuft dann ohne diesen Abschnitt.']] },
       { name: 'Automatik', kurz: 'Start ' + ({ aktuell: 'mit den aktuellen Werten', null: x ? 'mit Werkstakt' : 'bei 0' }[w('automatik.startwert')] || 'mit eigenen Werten') + ', Schritte ' + w('automatik.grobSchritt') + ' und ' + w('automatik.feinSchritt'), felder: [
         ['automatik.startwert', 'sel', 'Startwerte', 'Gilt für Absichern und Ausloten.', [['aktuell', 'aktuelle Werte'], ['null', x ? 'Werkstakt' : 'alle 0'], ['eigen', 'eigene Werte']]],
@@ -2497,10 +2563,18 @@ class EinstSeite extends Seite {
         ['automatik.obereGrenze', 'num', x ? 'Höchstens unter Werk' : 'Obergrenze', x ? 'Tiefer wird eine Einheit nach Fehlern nicht gesenkt.' : 'Höher wird ein Kern nach Fehlern nicht angehoben.', x ? ['Stufen', 0, c.coMax] : ['', -30, c.coMax]],
         !x && ['automatik.sicherheitsabstand', 'num', 'Sicherheitsabstand', 'Wird zur gefundenen Grenze addiert, bevor die Endprüfung beginnt.', ['', 0, 10]],
         ['automatik.andereKerne', 'sel', 'Andere Kerne während der Suche', '', [['start', 'auf ihrem Startwert'], ['null', x ? 'auf dem Werkstakt' : 'auf 0'], ['stabil', 'auf ihrem zuletzt stabilen Wert']]],
-        ['automatik.validierungsZyklen', 'num', 'Fehlerfreie Zyklen zum Abschluss', 'Beim Ausloten die Endprüfung mit allen Werten gleichzeitig, beim Absichern die Zyklen ohne Fehler. 0 überspringt die Endprüfung.', ['', 0, 20]],
+        x && ['automatik.validierungsZyklen', 'num', 'Fehlerfreie Zyklen zum Abschluss', 'Beim Ausloten die Endprüfung mit allen Werten gleichzeitig, beim Absichern die Zyklen ohne Fehler. 0 überspringt die Endprüfung.', ['', 0, 20]],
         x && ['automatik.volllastMinuten', 'num', 'Volllastprüfung', 'Am Ende von Ausloten und Prüfen rechnen alle Kerne gleichzeitig, im Modus Volllast nur das. Fällt beim Ausloten ein Kern aus, wird er eine Stufe gesenkt und die Prüfung beginnt von vorn; beim Prüfen und im Modus Volllast meldet CoreStep den Fehler nur. Diese Zeit gilt für die gewählten Tests, davor läuft VT3 mit großem Speicher. Stehen beide auf 0, entfällt die Prüfung bei Ausloten und Prüfen. Der Code-Test hat in seinem Abschnitt eine eigene Zeit.', ['min', 0, 240]],
         x && ['automatik.vt3Minuten', 'num', 'VT3 mit großem Speicher', 'So lange läuft am Anfang der Volllastprüfung nur VT3 von y-cruncher, mit bis zu 750 MB Arbeitsspeicher je Kern. Das findet Fehler, die mit wenig Speicher verborgen bleiben. VT3 rechnet in Blöcken zu 5 Minuten. Blöcke mit deutlich weniger Verbrauch als der stärkste zählen nicht und werden nachgeholt, höchstens drei. 0 lässt VT3 weg.', ['min', 0, 480]],
         ['automatik.fehlerWiederholen', 'hak', 'Kern nach einem Fehler sofort erneut prüfen', ''], ['automatik.endwerteAnwenden', 'hak', 'Endwerte nach Abschluss anwenden', 'Sonst werden die Ausgangswerte wiederhergestellt.']] },
+      !x && { name: 'Endprüfung', kurz: (w('endpruefung.dauer') === 'nacht' ? 'über Nacht, ' + w('endpruefung.stunden') + ' Stunden' : 'ein Durchgang') + ': einzeln, ' + (+w('automatik.vt3Minuten') || +w('automatik.volllastMinuten') ? 'Volllast' : 'ohne Volllast') + ', ' + (+w('endpruefung.leerlaufMinuten') ? 'Leerlauf' : 'ohne Leerlauf'),
+        text: 'Alle Werte gelten hier gleichzeitig: Erst rechnet jeder Kern einzeln, dann rechnen alle zusammen, zuletzt ruhen alle und werden nur kurz geweckt. So läuft es am Ende von Ausloten, Absichern und Prüfen. Nach einem Fehler wird der betroffene Kern um den feinen Schritt angehoben und der Abschnitt beginnt von vorn, beim Prüfen meldet ZenStep ihn nur.', felder: [
+        ['endpruefung.dauer', 'seg', 'Dauer', 'Über Nacht wiederholen sich die drei Abschnitte, bis die Stunden darunter geprüft sind. Nach einem Absturz geht es erst weiter, wenn du dich bei Windows anmeldest.', [['einmal', 'ein Durchgang'], ['nacht', 'über Nacht']]],
+        ['endpruefung.stunden', 'num', 'Stunden über Nacht', 'Gezählt wird nur die Zeit, in der geprüft wird. Eine ganze Runde läuft immer.', ['h', 2, 24], w('endpruefung.dauer') !== 'nacht'],
+        ['automatik.validierungsZyklen', 'num', 'Einzeln: fehlerfreie Zyklen', 'So oft muss jeder Kern beim Ausloten und Absichern ohne Fehler bestehen. 0 lässt die Einzeltests nach dem Ausloten weg.', ['', 0, 20]],
+        ['automatik.vt3Minuten', 'num', 'Volllast: VT3 mit großem Speicher', 'Zuerst läuft nur VT3 von y-cruncher, mit bis zu 750 MB Arbeitsspeicher je Kern. Das findet Fehler, die mit wenig Speicher verborgen bleiben. VT3 rechnet in Blöcken zu 5 Minuten. Blöcke mit deutlich weniger Verbrauch als der stärkste zählen nicht und werden nachgeholt, höchstens drei. 0 lässt VT3 weg.', ['min', 0, 480]],
+        ['automatik.volllastMinuten', 'num', 'Volllast: gewählte Tests', 'Danach laufen die Tests, die unter y-cruncher markiert sind. Stehen beide Zeiten auf 0, entfällt die Volllast. Der Code-Test hat in seinem Abschnitt eine eigene Zeit.', ['min', 0, 240]],
+        ['endpruefung.leerlaufMinuten', 'num', 'Leerlauf', 'Die Kerne schlafen und werden tausendfach für kurze, geprüfte Aufgaben geweckt. Das findet Werte, die unter Last halten und beim Surfen oder auf dem Desktop abstürzen. 0 lässt den Leerlauf weg.', ['min', 0, 240]]] },
       { name: 'Prüfen, Überwachung, Absturz', kurz: (+w('pruefen.zyklen') ? n(w('pruefen.zyklen'), 'Zyklus', 'Zyklen') : 'ohne Ende') + ', ' + (+w('grenzen.temperatur') ? 'Grenze ' + w('grenzen.temperatur') + ' °C' : 'keine Temperaturgrenze') + (w('fortsetzen.aktiv') ? ', nach Absturz weiter' : ''), felder: [
         ['pruefen.zyklen', 'num', 'Zyklen im Modus Prüfen', '0 bedeutet ohne Ende.', ['', 0, 10000]], ['pruefen.beiFehlerAnhalten', 'hak', 'Im Modus Prüfen bei einem Fehler anhalten', ''], ['pruefen.nurUebertaktet', 'hak', 'Im Modus Prüfen nur übertaktete Kerne prüfen', this.uebertaktet()],
         ['whea.aktiv', 'hak', 'WHEA-Meldungen beobachten', ''], ['whea.alsFehler', 'hak', 'WHEA-Meldung am geprüften Kern als Fehler werten', '', null, !w('whea.aktiv')],
@@ -2510,7 +2584,7 @@ class EinstSeite extends Seite {
       { name: 'Benchmark', kurz: GROESSENTEXT[w('benchmark.einzelGroesse')] + ' je Kern, ' + GROESSENTEXT[w('benchmark.mehrGroesse')] + ' für alle', felder: [['benchmark.binary', 'sel', 'y-cruncher-Variante', 'Automatisch nutzt die schnellste Variante für die CPU.', arten], ['benchmark.einzelGroesse', 'sel', 'Umfang je Kern', '', gr], ['benchmark.mehrGroesse', 'sel', 'Umfang alle Kerne', '', gr]] },
       { name: 'Fernanzeige im Heimnetz', kurz: w('fern.aktiv') ? 'an, Port ' + w('fern.port') : 'aus', nach: this.fernText(), felder: [['fern.aktiv', 'hak', 'Fortschritt im Heimnetz anzeigen', 'Eine eigene Seite nur zum Ansehen, etwa am Fernseher oder Handy im selben Netz. Steuern lässt sich von dort nichts.'], ['fern.port', 'num', 'Port', '', ['', 1024, 65535]]] },
       { name: 'Darstellung', kurz: THEMEN.find((t) => t[0] === App.thema)[1], felder: [['thema', 'seg', 'Farbe', 'Gilt sofort, auch während eines Laufs.', THEMEN]] }
-    ].map((a) => ({ ...a, felder: a.felder.filter(Boolean) }));
+    ].filter(Boolean).map((a) => ({ ...a, felder: a.felder.filter(Boolean) }));
   }
   async speichern() {
     const einstellungen = {}, x = istIntel();
